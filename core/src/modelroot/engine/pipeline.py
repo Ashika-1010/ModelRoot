@@ -290,6 +290,19 @@ def diagnose(
 
     _progress("finalize", 0.95)
 
+    # M21 post-processing: holdout confounder detection & marginal-effects disclosure
+    from modelroot.engine.postprocess import run_postprocessing
+
+    all_hyp_results = run_postprocessing(
+        hyp_results=all_hyp_results,
+        split=prep.split,
+        config=config,
+        thresholds=thresholds,
+        budget=budget,
+        warnings=warnings,
+        col_types=prep.col_types,
+    )
+
     # M10 finalization: rank, assign severity, validate
     from modelroot.evidence.rules import RULE_SET_VERSION, finalize
 
