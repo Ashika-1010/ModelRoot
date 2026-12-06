@@ -96,6 +96,8 @@ def _ensure_builtins() -> None:
         return
     _BUILTINS_REGISTERED = True
 
+    from modelroot_bench.datasets.real import register_real_datasets
     from modelroot_bench.datasets.synthetic import register_builtin_datasets
 
     register_builtin_datasets()
+    register_real_datasets()

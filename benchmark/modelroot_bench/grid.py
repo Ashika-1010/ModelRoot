@@ -6,6 +6,7 @@ definitions (e.g. ``benchmark/configs/mini.json``).
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,12 @@ def _scenario_id(
     injections: list[InjectionSpec],
     seed: int,
 ) -> str:
-    """Generate a deterministic, legible scenario ID."""
+    """Generate a deterministic, legible scenario ID.
+
+    Note:
+        Scenarios differing only by model or injection parameters share the
+        same generated ID unless an explicit ``id`` is provided in the config.
+    """
     if not injections or scenario_class == "clean_control":
         return f"{dataset}_cc_{model}_s{seed}"
 
@@ -48,17 +54,19 @@ def build_grid(grid_cfg: dict[str, Any]) -> list[ScenarioSpec]:
     for entry in scenarios_list:
         dataset = entry["dataset"]
         model_name = entry.get("model", "random_forest")
-        model_params = entry.get("params", {})
+        model_params = copy.deepcopy(dict(entry.get("params") or {}))
         scenario_class = entry.get("scenario_class", "single_failure")
         seed = int(entry.get("seed", 0))
         role = entry.get("role", "dev")
+        scenario_expected_subtypes = dict(entry.get("expected_subtypes") or {})
 
-        raw_injections = entry.get("injections", [])
+        raw_injections = entry.get("injections") or []
         injections: list[InjectionSpec] = [
             InjectionSpec(
                 label=inj["label"],
                 severity=inj.get("severity", ""),
-                params=inj.get("params", {}),
+                params=copy.deepcopy(dict(inj.get("params") or {})),
+                expected_subtypes=dict(inj.get("expected_subtypes") or {}),
             )
             for inj in raw_injections
         ]
@@ -84,6 +92,7 @@ def build_grid(grid_cfg: dict[str, Any]) -> list[ScenarioSpec]:
             injections=injections,
             seed=seed,
             role=role,
+            expected_subtypes=scenario_expected_subtypes,
         )
         specs.append(spec)
 

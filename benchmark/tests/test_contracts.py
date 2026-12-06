@@ -90,3 +90,51 @@ def test_benchmark_record_contract() -> None:
     dumped = rec.model_dump()
     assert dumped["spec"]["id"] == "s1"
     assert dumped["ground_truth"]["injected"][0]["label"] == "overfitting"
+
+
+def test_scenario_spec_expected_subtypes_default_and_explicit() -> None:
+    s1 = ScenarioSpec(
+        id="s_default_1",
+        dataset="synthetic_easy",
+        model_spec={"algorithm": "random_forest", "params": {}},
+        scenario_class="clean_control",
+        seed=1,
+    )
+    s2 = ScenarioSpec(
+        id="s_default_2",
+        dataset="synthetic_easy",
+        model_spec={"algorithm": "random_forest", "params": {}},
+        scenario_class="clean_control",
+        seed=2,
+    )
+    assert s1.expected_subtypes == {}
+    assert s2.expected_subtypes == {}
+    s1.expected_subtypes["imbalance:harm"] = False
+    assert s2.expected_subtypes == {}
+
+    s_explicit = ScenarioSpec(
+        id="s_explicit",
+        dataset="synthetic_easy",
+        model_spec={"algorithm": "random_forest", "params": {}},
+        scenario_class="multi_failure",
+        injections=[
+            InjectionSpec(label="subgroup", severity="S2"),
+            InjectionSpec(label="overfitting", severity="S2"),
+        ],
+        expected_subtypes={"subgroup": True},
+        seed=3,
+    )
+    assert s_explicit.expected_subtypes == {"subgroup": True}
+
+    # Existing dict/JSON payloads omitting expected_subtypes still validate
+    legacy_payload = {
+        "id": "s_legacy",
+        "dataset": "synthetic_easy",
+        "model_spec": {"algorithm": "random_forest", "params": {}},
+        "scenario_class": "single_failure",
+        "injections": [{"label": "overfitting", "severity": "S1"}],
+        "seed": 4,
+        "role": "dev",
+    }
+    validated = ScenarioSpec.model_validate(legacy_payload)
+    assert validated.expected_subtypes == {}

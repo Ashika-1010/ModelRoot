@@ -68,6 +68,33 @@ class Slice:
         return f"{self.feature} == {self.value}"
 
 
+def exact_margin_lipschitz_epsilon(
+    n1: int,
+    n2: int,
+    delta: float = 0.05,
+    n_grid: int = 1000,
+) -> float:
+    """Compute Lipschitz discretization slack added by :func:`exact_margin_test`."""
+    if n1 <= 0 or n2 <= 0:
+        raise ValueError(f"Sample sizes must be positive, got n1={n1}, n2={n2}")
+    if not (0.0 <= delta < 1.0):
+        raise ValueError(f"delta must be in [0, 1), got {delta}")
+    if n_grid < 2:
+        raise ValueError(f"n_grid must be >= 2, got {n_grid}")
+    return ((n1 + n2) * (1.0 - delta)) / (2.0 * (n_grid - 1))
+
+
+def exact_margin_min_p(
+    n1: int,
+    n2: int,
+    delta: float = 0.05,
+    n_grid: int = 1000,
+) -> float:
+    """Return the certified Lipschitz minimum possible p-value for :func:`exact_margin_test`."""
+    epsilon = exact_margin_lipschitz_epsilon(n1=n1, n2=n2, delta=delta, n_grid=n_grid)
+    return float(min(1.0, np.nextafter(epsilon, np.inf)))
+
+
 def exact_margin_test(
     x1: int,
     n1: int,
@@ -155,7 +182,7 @@ def exact_margin_test(
             max_g = prob
 
     # Conservative Lipschitz upper bound over discretization intervals
-    epsilon = ((n1 + n2) * (1.0 - delta)) / (2.0 * (n_grid - 1))
+    epsilon = exact_margin_lipschitz_epsilon(n1=n1, n2=n2, delta=delta, n_grid=n_grid)
     p_upper = max_g + epsilon
 
     # Return the conservative upper bound, safely rounded outwards and clipped to [0, 1]

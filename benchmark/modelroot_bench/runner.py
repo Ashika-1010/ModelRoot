@@ -6,6 +6,7 @@ clean-control baseline execution, and the actual ModelRoot ``diagnose()`` pipeli
 
 from __future__ import annotations
 
+import copy
 import tempfile
 import time
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from modelroot.schemas.config import AnalysisConfig, SplitMode
 from modelroot_bench.datasets.registry import get_dataset
 from modelroot_bench.inject import get_injector
 from modelroot_bench.inject.base import InjectedScenario
+from modelroot_bench.inject.compose import _merge_expected_subtypes
 from modelroot_bench.oracle import oracle_impact
 from modelroot_bench.scenario import (
     BenchmarkRecord,
@@ -163,8 +165,10 @@ def execute_scenario(
     base_df = dataset_spec.load()
 
     # Determine injector
-    model_spec = (
-        dict(spec.model_spec) if isinstance(spec.model_spec, dict) else spec.model_spec.model_dump()
+    model_spec: dict[str, Any] = (
+        copy.deepcopy(spec.model_spec)
+        if isinstance(spec.model_spec, dict)
+        else spec.model_spec.model_dump()
     )
 
     if not spec.injections or spec.scenario_class == "clean_control":
@@ -174,9 +178,9 @@ def execute_scenario(
             dataset_spec=dataset_spec,
             severity="",
             seed=spec.seed,
-            model_spec=model_spec,
+            model_spec=copy.deepcopy(model_spec),
         )
-    else:
+    elif len(spec.injections) == 1:
         primary_inj = spec.injections[0]
         injector = get_injector(primary_inj.label)
         injected_scen = injector.apply(
@@ -184,11 +188,29 @@ def execute_scenario(
             dataset_spec=dataset_spec,
             severity=primary_inj.severity,
             seed=spec.seed,
-            model_spec=model_spec,
-            params=primary_inj.params,
+            model_spec=copy.deepcopy(model_spec),
+            params=copy.deepcopy(dict(primary_inj.params)),
         )
-        if primary_inj.expected_subtypes and not injected_scen.ground_truth.expected_subtypes:
-            injected_scen.ground_truth.expected_subtypes = dict(primary_inj.expected_subtypes)
+        if primary_inj.expected_subtypes:
+            merged_subtypes = dict(injected_scen.ground_truth.expected_subtypes)
+            _merge_expected_subtypes(merged_subtypes, primary_inj.expected_subtypes)
+            injected_scen.ground_truth.expected_subtypes = merged_subtypes
+    else:
+        injector = get_injector("compose")
+        component_specs = [inj.model_copy(deep=True) for inj in spec.injections]
+        injected_scen = injector.apply(
+            df=base_df,
+            dataset_spec=dataset_spec,
+            severity="",
+            seed=spec.seed,
+            model_spec=copy.deepcopy(model_spec),
+            params={"injections": component_specs},
+        )
+
+    if spec.expected_subtypes:
+        merged_scenario_subtypes = dict(injected_scen.ground_truth.expected_subtypes)
+        _merge_expected_subtypes(merged_scenario_subtypes, spec.expected_subtypes)
+        injected_scen.ground_truth.expected_subtypes = merged_scenario_subtypes
 
     # Oracle impact calculation
     impact, no_effect = oracle_impact(
@@ -199,6 +221,7 @@ def execute_scenario(
         scenario_model_spec=injected_scen.model_spec,
         seed=spec.seed,
         direction=injected_scen.direction,
+        current_df=injected_scen.current_df,
     )
     injected_scen.ground_truth.impact = impact
     injected_scen.ground_truth.no_effect = no_effect

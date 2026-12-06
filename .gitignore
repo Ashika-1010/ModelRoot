@@ -4,6 +4,7 @@
 # Data — never commit raw or processed datasets
 # Anchored to repo root so it doesn't match core/src/modelroot/data/
 /data/
+/benchmark/data/
 *.pkl
 *.pickle
 

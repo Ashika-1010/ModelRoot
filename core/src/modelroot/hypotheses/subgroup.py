@@ -15,7 +15,13 @@ from sklearn.model_selection import StratifiedKFold
 from modelroot.config.thresholds import Thresholds
 from modelroot.evidence.rules import Criterion, Rule
 from modelroot.hypotheses.base import Applicability, Hypothesis, HypothesisContext
-from modelroot.hypotheses.slices import Slice, enumerate_slices, exact_margin_test, get_slice_mask
+from modelroot.hypotheses.slices import (
+    Slice,
+    enumerate_slices,
+    exact_margin_min_p,
+    exact_margin_test,
+    get_slice_mask,
+)
 from modelroot.schemas.common import HypothesisType, RulesProfile, Severity, Status
 from modelroot.schemas.config import JsonScalar
 from modelroot.schemas.experiment import ExperimentResult, ExperimentSpec
@@ -30,8 +36,8 @@ _RULE_SG_D1 = Rule(
         "under Benjamini-Yekutieli FDR control (q <= slice_fdr_q) using the exact unconditional "
         "margin test. Subtype is representation_related if reweighting improves slice error by "
         ">= delta_min; else intrinsic_or_unresolved. "
-        "Inconclusive if candidates exist but n < slice_min_n. "
-        "Rejected if tested but none confirmed."
+        "Inconclusive if candidates exist but n < slice_min_n or resolution-limited. "
+        "Rejected if testable and feasible but none confirmed."
     ),
     criteria=[
         Criterion(
@@ -381,6 +387,7 @@ class SubgroupHypothesis(Hypothesis):
 
         testable_slices: list[Slice] = []
 
+        n_grid_eval = 5000
         for sl in candidates:
             mask_ho = get_slice_mask(X_ho, sl)
             n1 = int(np.sum(mask_ho))
@@ -415,7 +422,7 @@ class SubgroupHypothesis(Hypothesis):
                 x2=x2,
                 n2=n2,
                 delta=thresholds.slice_gap,
-                n_grid=5000,
+                n_grid=n_grid_eval,
             )
             sl.p_holdout = p_exact
             testable_slices.append(sl)
@@ -535,15 +542,49 @@ class SubgroupHypothesis(Hypothesis):
                 "Evaluate feature importance and subgroup-specific representation.",
             ]
         else:
-            status = Status.rejected
-            subtype = None
-            severity = None
-            strength = 0.2
-            caveats = [
-                "Candidate slices identified in training failed holdout confirmation under BY FDR "
-                f"control (best q = {min(q_vals):.4f} > {thresholds.slice_fdr_q})."
-            ]
-            actions = ["No evidence of systematic subgroup underperformance."]
+            min_p_floor = exact_margin_min_p(
+                n1=1,
+                n2=max(1, n_ho_total - 1),
+                delta=thresholds.slice_gap,
+                n_grid=n_grid_eval,
+            )
+            m_testable = len(testable_slices)
+            c_m = float(np.sum(1.0 / np.arange(1, m_testable + 1, dtype=np.float64)))
+            min_possible_q = min(1.0, min_p_floor * c_m)
+            # Family-wide impossibility (min_possible_q > slice_fdr_q) or a candidate
+            # achieved exact_margin_test's theoretical minimum Lipschitz floor (max_g ~= 0)
+            # yet BY multiplicity weighting forced its q-value above slice_fdr_q.
+            candidate_blocked_at_floor = any(p <= min_p_floor + 1e-12 for p in p_vals)
+            resolution_limited = (
+                min_possible_q > thresholds.slice_fdr_q or candidate_blocked_at_floor
+            )
+
+            if resolution_limited:
+                status = Status.inconclusive
+                subtype = None
+                severity = None
+                strength = 0.3
+                criteria_met["resolution_limited"] = True
+                caveats = [
+                    "Candidate slices could not be confirmed under BY FDR control due to "
+                    f"exact-test discretization resolution limits (min achievable q = "
+                    f"{min_possible_q:.4f}, best observed q = {min(q_vals):.4f}, "
+                    f"threshold = {thresholds.slice_fdr_q})."
+                ]
+                actions = [
+                    f"Evaluate candidate slice '{testable_slices[0].name}' on a focused holdout "
+                    "or increase exact margin test grid resolution before concluding.",
+                ]
+            else:
+                status = Status.rejected
+                subtype = None
+                severity = None
+                strength = 0.2
+                caveats = [
+                    "Candidate slices identified in training failed holdout confirmation under BY "
+                    f"FDR control (best q = {min(q_vals):.4f} > {thresholds.slice_fdr_q})."
+                ]
+                actions = ["No evidence of systematic subgroup underperformance."]
 
         return [
             HypothesisResult(

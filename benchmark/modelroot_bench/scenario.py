@@ -71,6 +71,7 @@ class ScenarioSpec(BaseModel):
         injections: Ordered list of failure injections applied.
         seed: Random seed for data generation and model fitting.
         role: Scenario role (dev for threshold tuning; heldout for evaluation).
+        expected_subtypes: Optional scenario-level subtype assertions merged into GroundTruth.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -82,6 +83,7 @@ class ScenarioSpec(BaseModel):
     injections: list[InjectionSpec] = Field(default_factory=list)
     seed: int = 0
     role: Role = "dev"
+    expected_subtypes: dict[str, bool] = Field(default_factory=dict)
 
 
 class InjectedFailure(BaseModel):
