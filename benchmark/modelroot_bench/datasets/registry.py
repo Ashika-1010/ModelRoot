@@ -25,6 +25,8 @@ class DatasetSpec:
         positive: String representation of the positive class label.
         role: Development role ('dev' for threshold tuning, 'heldout' for evaluation).
         description: Human-readable dataset description.
+        categorical_columns: Optional column names explicitly declared categorical
+            (for example, numeric-coded categories like Default Credit SEX/EDUCATION/MARRIAGE).
     """
 
     name: str
@@ -33,6 +35,7 @@ class DatasetSpec:
     positive: str = "1"
     role: Role = "dev"
     description: str = ""
+    categorical_columns: tuple[str, ...] = ()
 
 
 _DATASETS: dict[str, DatasetSpec] = {}

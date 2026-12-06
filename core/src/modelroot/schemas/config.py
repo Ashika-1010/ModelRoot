@@ -129,6 +129,8 @@ class Metadata(BaseModel):
         id_columns: Columns that are row identifiers (excluded from features).
         sensitive_columns: Columns corresponding to protected attributes
             (used by the subgroup hypothesis).
+        categorical_columns: Feature columns explicitly declared as categorical
+            even when encoded as numeric-looking values or strings.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -137,6 +139,7 @@ class Metadata(BaseModel):
     unavailable_at_inference: list[str] = Field(default_factory=list)
     id_columns: list[str] = Field(default_factory=list)
     sensitive_columns: list[str] = Field(default_factory=list)
+    categorical_columns: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

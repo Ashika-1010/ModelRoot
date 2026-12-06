@@ -7,9 +7,10 @@ import importlib.util
 import io
 import zipfile
 
-import modelroot_bench.datasets.real as real_mod
 import pandas as pd
 import pytest
+
+import modelroot_bench.datasets.real as real_mod
 from modelroot_bench.datasets.registry import get_dataset, list_datasets
 
 
@@ -51,6 +52,12 @@ def test_datasets_json_and_lazy_registration() -> None:
         assert spec.role == cfg["role"]
         assert spec.target == cfg["target"]
         assert spec.positive == "1"
+        assert spec.categorical_columns == tuple(cfg.get("categorical_columns") or ())
+
+    assert get_dataset("default_credit").categorical_columns == ("SEX", "EDUCATION", "MARRIAGE")
+    assert get_dataset("magic_gamma").categorical_columns == ()
+    assert get_dataset("covertype_1v2").categorical_columns == ("wilderness_area", "soil_type")
+    assert get_dataset("synthetic_easy").categorical_columns == ()
 
 
 def test_preprocess_default_credit_and_missing_xlrd(monkeypatch: pytest.MonkeyPatch) -> None:

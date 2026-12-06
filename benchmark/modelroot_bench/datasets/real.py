@@ -467,5 +467,6 @@ def register_real_datasets() -> None:
                 positive=str(cfg.get("positive", "1")),
                 role=role,
                 description=str(cfg.get("description", "")),
+                categorical_columns=tuple(str(c) for c in (cfg.get("categorical_columns") or ())),
             )
         )

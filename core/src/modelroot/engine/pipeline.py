@@ -101,7 +101,7 @@ def _prepare(
     split_seed = sm.spawn("split")
     split = make_split(validated, config, seed=split_seed, limits=limits)
 
-    col_types = _get_col_types(split)
+    col_types = _get_col_types(split, categorical_columns=config.metadata.categorical_columns)
     adapter = get_model(config.model_spec, col_types, seed=sm.spawn("baseline"))
     baseline_run = fit_baseline(adapter, split, primary_metric=config.primary_metric.value)
 
@@ -181,6 +181,7 @@ def diagnose(
         split=prep.split,
         primary_metric=config.primary_metric.value,
         base_seed=config.seed,
+        categorical_columns=config.metadata.categorical_columns,
     )
     dummy_metrics = dummy_baseline(prep.split)
     assessment_partial = assess(

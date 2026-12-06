@@ -8,7 +8,7 @@ If impact < 0.02 => no_effect = True (excluded from recall denominator per §6.2
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -204,15 +204,21 @@ def _infer_col_types(
     df: pd.DataFrame,
     feature_cols: list[str],
     reference_types: dict[str, str] | None = None,
+    categorical_columns: Sequence[str] | None = None,
 ) -> dict[str, str]:
     """Infer feature column types as ``"numeric"`` or ``"categorical"``.
 
-    Mirrors ``modelroot.assessment.reference_panel._get_col_types`` while treating
-    boolean and pandas categorical dtypes as ``"categorical"`` and preserving
-    consistency with ``reference_types`` for all-missing or shared columns.
+    Honors explicitly declared *categorical_columns* first, mirrors
+    ``modelroot.assessment.reference_panel._get_col_types`` while treating boolean
+    and pandas categorical dtypes as ``"categorical"``, and preserves consistency
+    with ``reference_types`` for all-missing or shared columns.
     """
+    declared_cats = set(categorical_columns or ())
     col_types: dict[str, str] = {}
     for col in feature_cols:
+        if col in declared_cats:
+            col_types[col] = "categorical"
+            continue
         series = df[col]
         is_bool = bool(pd.api.types.is_bool_dtype(series))
         is_cat_dtype = isinstance(series.dtype, pd.CategoricalDtype)
@@ -299,6 +305,7 @@ def oracle_impact(
     seed: int = 42,
     direction: str = "degradation",
     current_df: pd.DataFrame | None = None,
+    categorical_columns: Sequence[str] | None = None,
 ) -> tuple[float, bool]:
     """Compute performance impact and no_effect flag between clean and injected scenarios.
 
@@ -324,6 +331,8 @@ def oracle_impact(
         direction: Direction of effect ('degradation' or 'inflation').
         current_df: Optional post-deployment DataFrame (used for shift degradation
             evaluation and schema-validated for transfer-proxy scenarios).
+        categorical_columns: Optional feature columns explicitly declared
+            categorical (e.g., from ``DatasetSpec.categorical_columns``).
 
     Returns:
         Tuple of (impact_float, no_effect_bool).
@@ -401,7 +410,11 @@ def oracle_impact(
         X_oracle = clean_df.iloc[test_idx][feature_cols_clean]
         y_oracle = clean_y_all[test_idx]
 
-    col_types_clean = _infer_col_types(X_clean_tr, feature_cols_clean)
+    col_types_clean = _infer_col_types(
+        X_clean_tr,
+        feature_cols_clean,
+        categorical_columns=categorical_columns,
+    )
     score_clean = _fit_and_score(
         model_spec=clean_spec,
         col_types=col_types_clean,
@@ -417,6 +430,7 @@ def oracle_impact(
         X_scen_tr,
         feature_cols_scen,
         reference_types=col_types_clean,
+        categorical_columns=categorical_columns,
     )
 
     if current_df is not None:

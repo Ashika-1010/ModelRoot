@@ -6,6 +6,7 @@ produces a ``ValidatedDataset`` ready for splitting in M3.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -83,6 +84,7 @@ def _infer_column_types(
     exclude_cols: set[str],
     warnings: list[str],
     dropped: list[tuple[str, str]],
+    categorical_columns: Sequence[str] | None = None,
 ) -> tuple[dict[str, ColumnType], list[str]]:
     """Infer column types and identify columns to drop.
 
@@ -127,13 +129,17 @@ def _infer_column_types(
             warnings.append(f"Column '{col}' has {missing_frac:.0%} missing values.")
 
         # Type inference
-        numeric_frac = _try_numeric(series)
-        n_unique = int(non_null.nunique()) if n_nonnull > 0 else 0
-
-        if numeric_frac >= _NUMERIC_FRAC and n_unique > _NUMERIC_UNIQUE_MIN:
-            column_types[col] = "numeric"
-        else:
+        declared_cats = set(categorical_columns or ())
+        if col in declared_cats:
             column_types[col] = "categorical"
+        else:
+            numeric_frac = _try_numeric(series)
+            n_unique = int(non_null.nunique()) if n_nonnull > 0 else 0
+
+            if numeric_frac >= _NUMERIC_FRAC and n_unique > _NUMERIC_UNIQUE_MIN:
+                column_types[col] = "numeric"
+            else:
+                column_types[col] = "categorical"
 
         feature_cols.append(col)
 
@@ -227,7 +233,13 @@ def validate_for_analysis(
 
     # Column type inference (skip target and id_columns)
     exclude = {config.target} | id_cols
-    column_types, feature_cols = _infer_column_types(df, exclude, warnings, dropped)
+    column_types, feature_cols = _infer_column_types(
+        df,
+        exclude,
+        warnings,
+        dropped,
+        categorical_columns=config.metadata.categorical_columns,
+    )
 
     return ValidatedDataset(
         df=df,

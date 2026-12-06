@@ -89,7 +89,16 @@ def _prepare_drift_dataframes(
     if len(df_train.columns) == 0 or len(df_holdout.columns) == 0:
         return df_train, df_holdout
 
-    resolved_types = col_types if col_types is not None else _get_col_types(split)
+    declared_cats = (
+        list(metadata.categorical_columns)
+        if metadata is not None and getattr(metadata, "categorical_columns", None)
+        else None
+    )
+    resolved_types = (
+        col_types
+        if col_types is not None
+        else _get_col_types(split, categorical_columns=declared_cats)
+    )
 
     for col in df_train.columns:
         ctype = resolved_types.get(col, "").lower()

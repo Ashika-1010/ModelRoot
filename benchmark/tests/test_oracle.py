@@ -7,6 +7,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+
 from modelroot_bench.datasets.registry import DatasetSpec, get_dataset
 from modelroot_bench.inject.compose import ComposedInjector
 from modelroot_bench.inject.hard_negative_highcard import HardNegativeHighcardInjector
@@ -593,3 +594,110 @@ def test_oracle_impact_transfer_proxy_and_negative_holdout_inflation() -> None:
     )
     assert imp_comp >= 0.02
     assert no_eff_comp is False
+
+
+def test_oracle_and_core_feature_type_consistency_with_declared_categoricals() -> None:
+    from types import SimpleNamespace
+
+    from modelroot.assessment.reference_panel import _get_col_types
+
+    rng = np.random.default_rng(91)
+    n = 320
+
+    # 1. Default Credit-like fixture: numeric-string categorical codes + continuous numerics
+    sex = rng.choice(["1", "2"], size=n)
+    education = rng.choice(["1", "2", "3", "4", "5"], size=n)
+    marriage = rng.choice(["0", "1", "2", "3"], size=n)
+    limit_bal = rng.normal(60000, 15000, size=n)
+    age = rng.integers(22, 68, size=n)
+    pay_0 = rng.choice([-2, -1, 0, 1, 2], size=n)
+    score_str = np.where(rng.uniform(size=n) < 0.1, "", np.round(rng.normal(size=n), 3).astype(str))
+    y_dc = ((sex == "2") & (education == "1") & (limit_bal > 50000)).astype(int)
+
+    dc_df = pd.DataFrame(
+        {
+            "LIMIT_BAL": limit_bal,
+            "SEX": pd.Series(sex, dtype=object),
+            "EDUCATION": pd.Series(education, dtype=object),
+            "MARRIAGE": pd.Series(marriage, dtype=object),
+            "AGE": age,
+            "PAY_0": pay_0,
+            "score_str": pd.Series(score_str, dtype=object),
+            "default_payment_next_month": y_dc,
+        }
+    )
+    dc_feats = [c for c in dc_df.columns if c != "default_payment_next_month"]
+    declared_dc_cats = ("SEX", "EDUCATION", "MARRIAGE")
+
+    oracle_dc_types = _infer_col_types(dc_df, dc_feats, categorical_columns=declared_dc_cats)
+    core_dc_types = _get_col_types(
+        SimpleNamespace(X_train=dc_df[dc_feats]),  # type: ignore[arg-type]
+        categorical_columns=declared_dc_cats,
+    )
+    assert oracle_dc_types == core_dc_types
+    assert oracle_dc_types["SEX"] == "categorical"
+    assert oracle_dc_types["EDUCATION"] == "categorical"
+    assert oracle_dc_types["MARRIAGE"] == "categorical"
+    assert oracle_dc_types["LIMIT_BAL"] == "numeric"
+    assert oracle_dc_types["AGE"] == "numeric"
+    assert oracle_dc_types["PAY_0"] == "numeric"
+    assert oracle_dc_types["score_str"] == "numeric"
+
+    # Without categorical_columns, score_str stays numeric (no global string->categorical heuristic)
+    oracle_no_meta = _infer_col_types(dc_df, ["LIMIT_BAL", "score_str"])
+    assert oracle_no_meta == {"LIMIT_BAL": "numeric", "score_str": "numeric"}
+
+    # Oracle impact runs cleanly on Default Credit dev fixture with declared categoricals
+    dc_scen = dc_df.copy()
+    dc_scen["default_payment_next_month"] = rng.integers(0, 2, size=n)
+    impact_dc, no_eff_dc = oracle_impact(
+        clean_df=dc_df,
+        scenario_df=dc_scen,
+        target="default_payment_next_month",
+        seed=91,
+        categorical_columns=declared_dc_cats,
+    )
+    assert impact_dc > 0.10
+    assert no_eff_dc is False
+
+    # 2. Adult-like schema check (categorical + numeric + missing values; no held-out fitting)
+    adult_fix = pd.DataFrame(
+        {
+            "age": [39.0, 50.0, 38.0],
+            "workclass": pd.Series(["State-gov", np.nan, "Private"], dtype=object),
+            "education_num": [13.0, 13.0, 9.0],
+            "native_country": pd.Series(["United-States", np.nan, "United-States"], dtype=object),
+        }
+    )
+    adult_feats = list(adult_fix.columns)
+    adult_cats = ("workclass", "native_country")
+    oracle_adult = _infer_col_types(adult_fix, adult_feats, categorical_columns=adult_cats)
+    core_adult = _get_col_types(
+        SimpleNamespace(X_train=adult_fix),  # type: ignore[arg-type]
+        categorical_columns=adult_cats,
+    )
+    assert oracle_adult == core_adult
+    assert int(adult_fix["workclass"].isna().sum()) == 1
+
+    # 3. Covertype-like schema check (categorical decoded codes + continuous; no held-out fitting)
+    cov_fix = pd.DataFrame(
+        {
+            "Elevation": [2596.0, 2804.0, 2650.0],
+            "wilderness_area": pd.Series(["area_1", "area_2", "area_1"], dtype=object),
+            "soil_type": pd.Series(["soil_02", "soil_10", "soil_29"], dtype=object),
+        }
+    )
+    cov_feats = list(cov_fix.columns)
+    cov_cats = ("wilderness_area", "soil_type")
+    assert _infer_col_types(cov_fix, cov_feats, categorical_columns=cov_cats) == {
+        "Elevation": "numeric",
+        "wilderness_area": "categorical",
+        "soil_type": "categorical",
+    }
+
+    # 4. Existing synthetic dataset preserves empty categorical_columns and all-numeric types
+    syn_spec = get_dataset("synthetic_easy")
+    assert syn_spec.categorical_columns == ()
+    syn_df = syn_spec.load()
+    syn_feats = [c for c in syn_df.columns if c != syn_spec.target]
+    assert all(t == "numeric" for t in _infer_col_types(syn_df, syn_feats).values())

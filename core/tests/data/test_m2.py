@@ -21,7 +21,7 @@ from modelroot.data.loader import Limits, load_csv
 from modelroot.data.profile import profile
 from modelroot.data.validate import ValidatedDataset, validate_for_analysis
 from modelroot.schemas.common import Algorithm
-from modelroot.schemas.config import AnalysisConfig, ModelSpec
+from modelroot.schemas.config import AnalysisConfig, Metadata, ModelSpec
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -457,3 +457,70 @@ def test_column_order_shuffle_does_not_change_types(perm_seed: list[int]) -> Non
     types2, _ = _infer_column_types(df_shuffled, {"label"}, warns2, dropped2)
 
     assert types1 == types2
+
+
+def test_declared_categorical_columns_metadata_honored_by_validate_and_pipeline(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Explicit Metadata.categorical_columns ensures numeric-coded categories stay categorical."""
+    import numpy as np
+
+    from modelroot.assessment.reference_panel import _get_col_types
+    from modelroot.engine.pipeline import _prepare
+
+    rng = np.random.default_rng(17)
+    n = 120
+    sex = rng.choice(["1", "2"], size=n)
+    education = rng.choice(["1", "2", "3", "4"], size=n)
+    marriage = rng.choice(["1", "2", "3"], size=n)
+    limit_bal = rng.normal(50000, 15000, size=n).round(2)
+    age = rng.integers(21, 70, size=n)
+    pay_0 = rng.choice([-1, 0, 1, 2], size=n)
+    score_str = np.where(rng.uniform(size=n) < 0.1, "", np.round(rng.normal(size=n), 3).astype(str))
+    target = ((sex == "1") & (limit_bal > 45000)).astype(int)
+
+    df = pd.DataFrame(
+        {
+            "LIMIT_BAL": limit_bal,
+            "SEX": sex,
+            "EDUCATION": education,
+            "MARRIAGE": marriage,
+            "AGE": age,
+            "PAY_0": pay_0,
+            "score_str": score_str,
+            "target": target,
+        }
+    )
+    csv_path = tmp_path / "credit_like.csv"
+    df.to_csv(csv_path, index=False)
+
+    # With explicit categorical_columns, SEX/EDUCATION/MARRIAGE are categorical in both
+    # validation and pipeline modeling while continuous & undeclared numerics stay numeric.
+    cfg_declared = AnalysisConfig(
+        data_path=csv_path,
+        target="target",
+        positive_class="1",
+        model_spec=ModelSpec(algorithm=Algorithm.random_forest, params={"n_estimators": 10}),
+        seed=17,
+        metadata=Metadata(categorical_columns=["SEX", "EDUCATION", "MARRIAGE"]),
+    )
+    raw = load_csv(csv_path)
+    vd = validate_for_analysis(raw, cfg_declared)
+    for col in ("SEX", "EDUCATION", "MARRIAGE"):
+        assert vd.column_types[col] == "categorical"
+    assert vd.column_types["LIMIT_BAL"] == "numeric"
+    assert vd.column_types["AGE"] == "numeric"
+    assert vd.column_types["score_str"] == "numeric"
+
+    prep = _prepare(cfg_declared)
+    for col in ("SEX", "EDUCATION", "MARRIAGE"):
+        assert prep.col_types[col] == "categorical"
+    assert prep.col_types["LIMIT_BAL"] == "numeric"
+    assert prep.col_types["AGE"] == "numeric"
+    assert prep.col_types["PAY_0"] == "numeric"
+    assert prep.col_types["score_str"] == "numeric"
+
+    # Without metadata declaration, _get_col_types retains legacy M0-M21 numeric behavior
+    legacy_types = _get_col_types(prep.split)
+    assert legacy_types["SEX"] == "numeric"
+    assert legacy_types["LIMIT_BAL"] == "numeric"

@@ -9,6 +9,7 @@ algorithm ordering.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -68,6 +69,7 @@ def fit_reference_panel(
     split: SplitData,
     primary_metric: str,
     base_seed: int,
+    categorical_columns: Sequence[str] | None = None,
 ) -> PanelResult:
     """Fit the three reference algorithms and return a :class:`PanelResult`.
 
@@ -94,7 +96,11 @@ def fit_reference_panel(
     for i, algo in enumerate(_PANEL_ALGORITHMS):
         seed = base_seed + _PANEL_SEED_OFFSET + i
         spec = ModelSpec(algorithm=algo, params={})
-        adapter = get_model(spec, _get_col_types(split), seed=seed)
+        adapter = get_model(
+            spec,
+            _get_col_types(split, categorical_columns=categorical_columns),
+            seed=seed,
+        )
         adapter.fit(split.X_train, split.y_train)
 
         raw_proba_2d = adapter.predict_proba(split.X_holdout)
@@ -147,21 +153,31 @@ def fit_reference_panel(
     return PanelResult(entries=entries, best=best_idx, reference=reference)
 
 
-def _get_col_types(split: SplitData) -> dict[str, str]:
+def _get_col_types(
+    split: SplitData,
+    categorical_columns: Sequence[str] | None = None,
+) -> dict[str, str]:
     """Infer column types from the training DataFrame.
 
-    Falls back to 'categorical' for any column that is not clearly numeric.
+    Honors explicitly declared *categorical_columns* first and falls back to
+    ``"categorical"`` for any column that is not clearly numeric.
 
     Args:
         split: SplitData containing ``X_train``.
+        categorical_columns: Optional column names explicitly declared as
+            categorical (e.g., numeric-string categorical codes).
 
     Returns:
         Dict mapping column name to ``"numeric"`` or ``"categorical"``.
     """
     import pandas as pd
 
+    declared_cats = set(categorical_columns or ())
     col_types: dict[str, str] = {}
     for col in split.X_train.columns:
+        if col in declared_cats:
+            col_types[col] = "categorical"
+            continue
         series = split.X_train[col].replace("", pd.NA)
         non_null = series.dropna()
         if len(non_null) == 0:

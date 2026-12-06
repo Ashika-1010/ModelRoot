@@ -6,13 +6,14 @@ import copy
 from types import SimpleNamespace
 from typing import Any
 
-import modelroot_bench.datasets.registry as ds_reg
-import modelroot_bench.inject as inject_mod
-import modelroot_bench.runner as runner_mod
 import numpy as np
 import pandas as pd
 import pytest
 from modelroot.hypotheses.subgroup import SubgroupHypothesis
+
+import modelroot_bench.datasets.registry as ds_reg
+import modelroot_bench.inject as inject_mod
+import modelroot_bench.runner as runner_mod
 from modelroot_bench.datasets.registry import DatasetSpec
 from modelroot_bench.grid import build_grid
 from modelroot_bench.inject.base import InjectedScenario, Injector
@@ -627,3 +628,55 @@ def test_runner_preserves_oracle_inputs_and_subgroup_oof_contract(
     )
     resolved = SubgroupHypothesis()._get_oof_predictions(ctx)  # type: ignore[arg-type]
     assert np.array_equal(resolved, sentinel_train_preds)
+
+
+def test_runner_forwards_dataset_categorical_columns_to_oracle_and_core_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Declared DatasetSpec.categorical_columns flow consistently to oracle and core metadata."""
+    rng = np.random.default_rng(77)
+    n = 300
+    df = pd.DataFrame(
+        {
+            "SEX": rng.choice(["1", "2"], size=n),
+            "LIMIT_BAL": rng.normal(50000, 10000, size=n),
+            "target": rng.integers(0, 2, size=n),
+        }
+    )
+    spec_ds = DatasetSpec(
+        name="credit_fixture_meta",
+        load=lambda: df.copy(),
+        target="target",
+        positive="1",
+        role="dev",
+        categorical_columns=("SEX",),
+    )
+    monkeypatch.setitem(ds_reg._DATASETS, spec_ds.name, spec_ds)
+
+    diag_calls: list[dict[str, Any]] = []
+    _stub_diagnose_pipeline(monkeypatch, captured_calls=diag_calls)
+
+    oracle_cats: list[Any] = []
+    real_oracle = runner_mod.oracle_impact
+
+    def _spy_oracle_with_cats(*args: Any, **kwargs: Any) -> tuple[float, bool]:
+        oracle_cats.append(tuple(kwargs.get("categorical_columns") or ()))
+        return real_oracle(*args, **kwargs)
+
+    monkeypatch.setattr(runner_mod, "oracle_impact", _spy_oracle_with_cats)
+
+    scen_spec = ScenarioSpec(
+        id="credit_meta_single",
+        dataset=spec_ds.name,
+        model_spec={"algorithm": "random_forest", "params": {"max_depth": 4}},
+        scenario_class="single_failure",
+        injections=[InjectionSpec(label="subgroup", severity="S2")],
+        seed=77,
+    )
+    runner_mod.execute_scenario(scen_spec)
+
+    assert oracle_cats == [("SEX",)]
+    assert len(diag_calls) == 2
+    assert diag_calls[0]["metadata"].get("categorical_columns") == ["SEX"]
+    assert diag_calls[1]["metadata"].get("categorical_columns") == ["SEX"]
+    assert "SEX" in (diag_calls[1]["metadata"].get("sensitive_columns") or [])

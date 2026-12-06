@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+
 from modelroot.config.thresholds import Thresholds
 from modelroot.hypotheses.base import HypothesisContext
 from modelroot.hypotheses.slices import exact_margin_test

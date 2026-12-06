@@ -101,6 +101,22 @@ def run_scenario(
     raise ValueError(f"Unrecognized output from build_fn: {type(raw)}")
 
 
+def _with_categorical_metadata(
+    base_metadata: dict[str, Any] | None,
+    categorical_columns: tuple[str, ...],
+) -> dict[str, Any]:
+    """Attach declared dataset categorical columns to pipeline metadata without mutating input."""
+    merged = copy.deepcopy(base_metadata) if base_metadata else {}
+    if not categorical_columns:
+        return merged
+    existing = list(merged.get("categorical_columns") or [])
+    for col in categorical_columns:
+        if col not in existing:
+            existing.append(col)
+    merged["categorical_columns"] = existing
+    return merged
+
+
 def _run_diagnose_pipeline(
     df: Any,
     target: str,
@@ -213,6 +229,9 @@ def execute_scenario(
         injected_scen.ground_truth.expected_subtypes = merged_scenario_subtypes
 
     # Oracle impact calculation
+    oracle_kwargs: dict[str, Any] = {}
+    if dataset_spec.categorical_columns:
+        oracle_kwargs["categorical_columns"] = dataset_spec.categorical_columns
     impact, no_effect = oracle_impact(
         clean_df=injected_scen.clean_df,
         scenario_df=injected_scen.df,
@@ -222,9 +241,15 @@ def execute_scenario(
         seed=spec.seed,
         direction=injected_scen.direction,
         current_df=injected_scen.current_df,
+        **oracle_kwargs,
     )
     injected_scen.ground_truth.impact = impact
     injected_scen.ground_truth.no_effect = no_effect
+
+    diagnose_metadata = _with_categorical_metadata(
+        injected_scen.metadata,
+        dataset_spec.categorical_columns,
+    )
 
     # Run clean control for adjusted FP if not already a clean control
     algo = str(model_spec.get("algorithm", "random_forest"))
@@ -240,7 +265,7 @@ def execute_scenario(
             model_spec=injected_scen.model_spec,
             seed=spec.seed,
             current_df=injected_scen.current_df,
-            metadata=injected_scen.metadata,
+            metadata=diagnose_metadata,
         )
         runtime = time.monotonic() - t0
         res = run_scenario(spec, lambda _: analysis).model_copy(update={"runtime_s": runtime})
@@ -263,12 +288,17 @@ def execute_scenario(
             seed=spec.seed,
             model_spec=model_spec,
         )
+        clean_metadata = _with_categorical_metadata(
+            clean_scen.metadata,
+            dataset_spec.categorical_columns,
+        )
         clean_analysis = _run_diagnose_pipeline(
             df=clean_scen.df,
             target=dataset_spec.target,
             positive_class=dataset_spec.positive,
             model_spec=clean_scen.model_spec,
             seed=spec.seed,
+            metadata=clean_metadata or None,
         )
         dummy_spec = spec.model_copy(
             update={"id": f"ctrl_{spec.id}", "scenario_class": "clean_control"}
@@ -286,7 +316,7 @@ def execute_scenario(
         model_spec=injected_scen.model_spec,
         seed=spec.seed,
         current_df=injected_scen.current_df,
-        metadata=injected_scen.metadata,
+        metadata=diagnose_metadata,
     )
     runtime = time.monotonic() - t0
     res = run_scenario(spec, lambda _: analysis).model_copy(

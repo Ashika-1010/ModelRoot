@@ -58,9 +58,7 @@ class MissingInjector(Injector):
 
         for col in feature_cols:
             series = df_out[col]
-            if pd.api.types.is_bool_dtype(series) or isinstance(
-                series.dtype, pd.CategoricalDtype
-            ):
+            if pd.api.types.is_bool_dtype(series) or isinstance(series.dtype, pd.CategoricalDtype):
                 df_out[col] = series.astype(object)
             elif pd.api.types.is_integer_dtype(series):
                 df_out[col] = series.astype(float)

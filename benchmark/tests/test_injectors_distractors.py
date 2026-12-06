@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import modelroot_bench.runner as runner_mod
 import numpy as np
 import pandas as pd
 import pytest
+
+import modelroot_bench.runner as runner_mod
 from modelroot_bench.datasets.registry import DatasetSpec
 from modelroot_bench.inject import get_injector, list_injectors
 from modelroot_bench.inject.compose import ComposedInjector
