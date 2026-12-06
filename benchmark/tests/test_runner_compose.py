@@ -680,3 +680,236 @@ def test_runner_forwards_dataset_categorical_columns_to_oracle_and_core_metadata
     assert diag_calls[0]["metadata"].get("categorical_columns") == ["SEX"]
     assert diag_calls[1]["metadata"].get("categorical_columns") == ["SEX"]
     assert "SEX" in (diag_calls[1]["metadata"].get("sensitive_columns") or [])
+
+
+def test_runner_compose_deterministic_component_seeds_and_reproducibility(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-injection dispatch deterministically seeds components and repeats identically."""
+    from modelroot.utils.seeds import SeedManager
+
+    ds_name = "test_runner_compose_seed_det_v1"
+    rng = np.random.default_rng(123)
+    n = 240
+    x0 = rng.normal(size=n)
+    x1 = rng.normal(size=n)
+    seg = rng.choice(["a", "b"], size=n)
+    y = (x0 + 0.5 * x1 + rng.normal(scale=0.5, size=n) > 0).astype(int)
+    df = pd.DataFrame({"f0": x0, "f1": x1, "segment": seg, "target": y})
+
+    ds_reg._DATASETS.pop(ds_name, None)
+    ds_reg.register_dataset(
+        DatasetSpec(
+            name=ds_name,
+            load=lambda: df.copy(),
+            target="target",
+            positive="1",
+            role="dev",
+            categorical_columns=("segment",),
+        )
+    )
+
+    recorded: list[tuple[str, str, int, dict[str, object] | None, int]] = []
+    orig_get_injector = inject_mod.get_injector
+
+    class _SpyWrapper:
+        def __init__(self, label: str, inner: Any) -> None:
+            self._label = label
+            self._inner = inner
+
+        def apply(
+            self,
+            df: pd.DataFrame,
+            dataset_spec: DatasetSpec,
+            severity: str,
+            seed: int,
+            model_spec: dict[str, Any] | None = None,
+            params: dict[str, Any] | None = None,
+        ) -> Any:
+            recorded.append((self._label, severity, seed, copy.deepcopy(model_spec), len(df)))
+            return self._inner.apply(
+                df=df,
+                dataset_spec=dataset_spec,
+                severity=severity,
+                seed=seed,
+                model_spec=model_spec,
+                params=params,
+            )
+
+    def _wrapped_get_injector(name: str) -> Any:
+        inner = orig_get_injector(name)
+        if name == "compose":
+            return inner
+        return _SpyWrapper(name, inner)
+
+    monkeypatch.setattr(inject_mod, "get_injector", _wrapped_get_injector)
+    monkeypatch.setattr(runner_mod, "oracle_impact", lambda **_kw: (0.25, False))
+
+    try:
+        scen_73 = ScenarioSpec(
+            id="multi_seed_det_73",
+            dataset=ds_name,
+            model_spec={"algorithm": "decision_tree", "params": {"max_depth": 4}},
+            scenario_class="multi_failure",
+            injections=[
+                InjectionSpec(label="subgroup", severity="S2"),
+                InjectionSpec(label="overfitting", severity="S2"),
+            ],
+            seed=73,
+        )
+        rec1 = runner_mod.execute_scenario(scen_73)
+        calls_run1 = list(recorded)
+        recorded.clear()
+
+        rec2 = runner_mod.execute_scenario(scen_73)
+        calls_run2 = list(recorded)
+        recorded.clear()
+
+        expected_s0 = SeedManager(73).spawn("compose:0:subgroup")
+        expected_s1 = SeedManager(73).spawn("compose:1:overfitting")
+
+        comp_calls_1 = [c for c in calls_run1 if c[0] != "clean_control"]
+        comp_calls_2 = [c for c in calls_run2 if c[0] != "clean_control"]
+
+        assert [c[0] for c in comp_calls_1] == ["subgroup", "overfitting"]
+        assert [c[2] for c in comp_calls_1] == [expected_s0, expected_s1]
+        assert expected_s0 != expected_s1
+        assert expected_s0 != 73 and expected_s1 != 73
+        assert comp_calls_1 == comp_calls_2
+
+        assert rec1.ground_truth == rec2.ground_truth
+        assert rec1.result is not None and rec2.result is not None
+        assert rec1.result.statuses == rec2.result.statuses
+        assert rec1.result.control_statuses == rec2.result.control_statuses
+        assert rec1.result.analysis_hash == rec2.result.analysis_hash
+
+        scen_74 = scen_73.model_copy(update={"id": "multi_seed_det_74", "seed": 74})
+        runner_mod.execute_scenario(scen_74)
+        comp_calls_74 = [c for c in recorded if c[0] != "clean_control"]
+        assert [c[2] for c in comp_calls_74] == [
+            SeedManager(74).spawn("compose:0:subgroup"),
+            SeedManager(74).spawn("compose:1:overfitting"),
+        ]
+        assert comp_calls_74[0][2] != expected_s0
+        assert comp_calls_74[1][2] != expected_s1
+    finally:
+        ds_reg._DATASETS.pop(ds_name, None)
+
+
+def test_runner_grid_to_execute_scenario_end_to_end_real_oracle_and_diagnose() -> None:
+    """Run build_grid -> execute_scenario end-to-end without stubbing oracle or diagnose."""
+    from modelroot_bench.datasets.synthetic import make_synthetic_dataset
+    from modelroot_bench.scoring import _aggregate_statuses
+
+    ds_name = "test_runner_compose_e2e_v1"
+    rng = np.random.default_rng(7)
+    df = make_synthetic_dataset(
+        n_samples=1500,
+        n_features=8,
+        n_informative=6,
+        n_redundant=2,
+        class_sep=1.5,
+        flip_y=0.02,
+        seed=101,
+    )
+    df["segment"] = rng.choice(["s0", "s1", "s2", "s3", "s4"], size=len(df))
+
+    ds_reg._DATASETS.pop(ds_name, None)
+    ds_reg.register_dataset(
+        DatasetSpec(
+            name=ds_name,
+            load=lambda: df.copy(),
+            target="target",
+            positive="1",
+            role="dev",
+            categorical_columns=("segment",),
+        )
+    )
+
+    try:
+        # Use a bounded tree baseline (max_depth=4) so clean/shift runs do not memorize
+        # training labels via unbounded default tree depth while OverfittingInjector overrides
+        # model_spec with high-capacity parameters (max_depth=30, min_samples_leaf=1).
+        base_params = {"max_depth": 4}
+        specs = build_grid(
+            {
+                "scenarios": [
+                    {
+                        "dataset": ds_name,
+                        "model": "decision_tree",
+                        "params": base_params,
+                        "scenario_class": "clean_control",
+                        "injections": [],
+                        "seed": 11,
+                        "role": "dev",
+                    },
+                    {
+                        "dataset": ds_name,
+                        "model": "decision_tree",
+                        "params": base_params,
+                        "scenario_class": "multi_failure",
+                        "injections": [
+                            {"label": "subgroup", "severity": "S2"},
+                            {"label": "overfitting", "severity": "S2"},
+                        ],
+                        "seed": 11,
+                        "role": "dev",
+                    },
+                    {
+                        "dataset": ds_name,
+                        "model": "decision_tree",
+                        "params": base_params,
+                        "scenario_class": "multi_failure",
+                        "injections": [
+                            {"label": "subgroup", "severity": "S2"},
+                            {"label": "shift", "severity": "S3"},
+                        ],
+                        "seed": 11,
+                        "role": "dev",
+                    },
+                ]
+            }
+        )
+        assert len(specs) == 3
+
+        ctrl_cache: dict[tuple[str, str, int], dict[str, str]] = {}
+        records = [runner_mod.execute_scenario(s, control_cache=ctrl_cache) for s in specs]
+        rec_clean, rec_sub_over, rec_sub_shift = records
+
+        assert rec_clean.ground_truth.injected == []
+        assert isinstance(rec_clean.ground_truth.impact, float)
+        assert rec_clean.ground_truth.no_effect is True
+        assert rec_clean.result is not None
+        assert rec_clean.result.analysis_hash
+
+        assert [f.label for f in rec_sub_over.ground_truth.injected] == ["subgroup", "overfitting"]
+        assert isinstance(rec_sub_over.ground_truth.impact, float)
+        assert rec_sub_over.ground_truth.impact >= 0.02
+        assert rec_sub_over.ground_truth.no_effect is False
+        assert rec_sub_over.result is not None
+        assert rec_sub_over.result.analysis_hash
+        assert rec_sub_over.result.control_statuses == rec_clean.result.statuses
+        assert rec_sub_over.result.statuses.get("overfitting") in (
+            "supported",
+            "weakly_supported",
+        )
+        assert rec_sub_over.result.effects.get("overfitting", 0.0) > 0.0
+        # OverfittingInjector achieves train_score=1.0 on in-sample train_pred, leaving 0 training
+        # slice error gap so SubgroupHypothesis does not trigger in the combined diagnose run.
+        assert rec_sub_over.result.statuses.get("subgroup") == "not_triggered"
+
+        assert [f.label for f in rec_sub_shift.ground_truth.injected] == ["subgroup", "shift"]
+        assert isinstance(rec_sub_shift.ground_truth.impact, float)
+        assert rec_sub_shift.ground_truth.impact >= 0.02
+        assert rec_sub_shift.ground_truth.no_effect is False
+        assert rec_sub_shift.result is not None
+        assert rec_sub_shift.result.analysis_hash
+        assert rec_sub_shift.result.control_statuses == rec_clean.result.statuses
+        agg_sub_shift = _aggregate_statuses(rec_sub_shift.result.statuses)
+        assert agg_sub_shift.get("subgroup") in ("supported", "weakly_supported")
+        assert rec_sub_shift.result.statuses.get("shift") in (
+            "supported",
+            "weakly_supported",
+        )
+    finally:
+        ds_reg._DATASETS.pop(ds_name, None)
