@@ -104,7 +104,7 @@ class LeakProxyInjector(Injector):
             df_curr["split"] = "current"
             current_df = df_curr
 
-        expected_subtypes = {"target_proxy": True}
+        expected_subtypes = {"leakage:target_proxy": True}
         metadata: dict[str, Any] = {}
         if flagged_variant:
             metadata["unavailable_at_inference"] = ["proxy"]

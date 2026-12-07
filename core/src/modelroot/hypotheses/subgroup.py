@@ -18,8 +18,7 @@ from modelroot.hypotheses.base import Applicability, Hypothesis, HypothesisConte
 from modelroot.hypotheses.slices import (
     Slice,
     enumerate_slices,
-    exact_margin_min_p,
-    exact_margin_test,
+    exact_margin_test_adaptive,
     get_slice_mask,
 )
 from modelroot.schemas.common import HypothesisType, RulesProfile, Severity, Status
@@ -386,8 +385,8 @@ class SubgroupHypothesis(Hypothesis):
         n_ho_total = len(y_ho)
 
         testable_slices: list[Slice] = []
+        testable_floors: list[float] = []
 
-        n_grid_eval = 5000
         for sl in candidates:
             mask_ho = get_slice_mask(X_ho, sl)
             n1 = int(np.sum(mask_ho))
@@ -415,17 +414,17 @@ class SubgroupHypothesis(Hypothesis):
             x1 = int(np.sum(errors_ho[mask_ho]))
             x2 = int(np.sum(errors_ho[~mask_ho]))
 
-            # Certified Exact Unconditional Margin Test
-            p_exact = exact_margin_test(
+            # Certified Adaptive Exact Unconditional Margin Test
+            p_exact, floor_eps = exact_margin_test_adaptive(
                 x1=x1,
                 n1=n1,
                 x2=x2,
                 n2=n2,
                 delta=thresholds.slice_gap,
-                n_grid=n_grid_eval,
             )
             sl.p_holdout = p_exact
             testable_slices.append(sl)
+            testable_floors.append(floor_eps)
 
         # If no slices met the minimum sample size on holdout
         if not testable_slices:
@@ -542,19 +541,17 @@ class SubgroupHypothesis(Hypothesis):
                 "Evaluate feature importance and subgroup-specific representation.",
             ]
         else:
-            min_p_floor = exact_margin_min_p(
-                n1=1,
-                n2=max(1, n_ho_total - 1),
-                delta=thresholds.slice_gap,
-                n_grid=n_grid_eval,
-            )
+            min_p_floor = max(testable_floors) if testable_floors else 0.0
             m_testable = len(testable_slices)
             c_m = float(np.sum(1.0 / np.arange(1, m_testable + 1, dtype=np.float64)))
             min_possible_q = min(1.0, min_p_floor * c_m)
             # Family-wide impossibility (min_possible_q > slice_fdr_q) or a candidate
-            # achieved exact_margin_test's theoretical minimum Lipschitz floor (max_g ~= 0)
-            # yet BY multiplicity weighting forced its q-value above slice_fdr_q.
-            candidate_blocked_at_floor = any(p <= min_p_floor + 1e-12 for p in p_vals)
+            # remains blocked by discretization slack while BY multiplicity weighting
+            # pushed its q-value above slice_fdr_q.
+            candidate_blocked_at_floor = any(
+                p <= fl + 1e-12 and q > thresholds.slice_fdr_q
+                for p, fl, q in zip(p_vals, testable_floors, q_vals, strict=True)
+            )
             resolution_limited = (
                 min_possible_q > thresholds.slice_fdr_q or candidate_blocked_at_floor
             )

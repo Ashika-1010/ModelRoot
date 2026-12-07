@@ -43,26 +43,43 @@ class SubgroupInjector(Injector):
         cfg = SEVERITY_CONFIG.get(severity, SEVERITY_CONFIG["S2"])
         target_col = dataset_spec.target
 
-        # Select or inject a subgroup marker feature
-        # If dataset has categorical columns, use one, otherwise inject 'user_segment'
+        # Select a localized categorical slice matching target prevalence, or inject user_segment.
+        # Avoid selecting broad majority categories (e.g., >35-40% share) that fail to form
+        # a localized underperforming subgroup.
+        target_frac = float(cfg["slice_fraction"])
+        min_share = 0.05
+        max_share = min(0.40, target_frac + 0.15)
+        n_rows = len(df_out)
+        min_count = max(10, min(120, int(0.05 * n_rows))) if n_rows >= 400 else 10
+
+        declared_cats = set(dataset_spec.categorical_columns)
         cat_cols = [
             c
             for c in df_out.columns
-            if c != target_col
-            and c != "split"
-            and df_out[c].dtype in (object, "category")
-            and df_out[c].nunique() >= 2
+            if c not in (target_col, "split")
+            and (c in declared_cats or df_out[c].dtype in (object, "category"))
+            and df_out[c].nunique(dropna=True) >= 2
         ]
 
-        if cat_cols:
-            seg_col = cat_cols[0]
-            top_val = df_out[seg_col].value_counts().index[0]
-            mask = (df_out[seg_col] == top_val).to_numpy()
+        best_candidate: tuple[float, str, Any] | None = None
+        for col in cat_cols:
+            counts = df_out[col].value_counts(dropna=True)
+            for val, cnt_raw in counts.items():
+                cnt = int(cnt_raw)
+                share = cnt / n_rows if n_rows > 0 else 0.0
+                if cnt >= min_count and min_share <= share <= max_share:
+                    dist = abs(share - target_frac)
+                    if best_candidate is None or dist < best_candidate[0]:
+                        best_candidate = (dist, col, val)
+
+        if best_candidate is not None:
+            _, seg_col, chosen_val = best_candidate
+            mask = (df_out[seg_col] == chosen_val).to_numpy()
         else:
-            # Inject a clean categorical segment feature
+            # Inject a clean localized categorical segment feature
             seg_col = "user_segment"
-            n_rows = len(df_out)
-            n_slice = max(35, int(n_rows * cfg["slice_fraction"]))
+            n_slice = max(35, int(n_rows * target_frac))
+            n_slice = min(n_slice, max(1, n_rows - 1))
             seg_vals = np.array(["control"] * n_rows, dtype=object)
             slice_indices = rng.choice(n_rows, size=n_slice, replace=False)
             seg_vals[slice_indices] = "underperforming"

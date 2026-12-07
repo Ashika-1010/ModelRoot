@@ -18,9 +18,9 @@ from modelroot_bench.inject.base import InjectedScenario, Injector
 from modelroot_bench.scenario import GroundTruth
 
 SEVERITY_MISSING_RATES: dict[str, float] = {
-    "S1": 0.05,
-    "S2": 0.15,
-    "S3": 0.30,
+    "S1": 0.10,
+    "S2": 0.30,
+    "S3": 0.50,
 }
 
 
@@ -40,7 +40,7 @@ class MissingInjector(Injector):
         inj_seed = SeedManager(seed).spawn("inject:missing")
         rng = np.random.default_rng(inj_seed)
 
-        rate = float(params.get("missing_rate", SEVERITY_MISSING_RATES.get(severity, 0.15)))
+        rate = float(params.get("missing_rate", SEVERITY_MISSING_RATES.get(severity, 0.30)))
         if not (0.0 <= rate < 0.9):
             raise ValueError(f"missing_rate must be in [0.0, 0.9), got {rate}.")
 

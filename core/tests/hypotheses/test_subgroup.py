@@ -11,7 +11,7 @@ import pytest
 
 from modelroot.config.thresholds import Thresholds
 from modelroot.hypotheses.base import HypothesisContext
-from modelroot.hypotheses.slices import exact_margin_test
+from modelroot.hypotheses.slices import exact_margin_test, exact_margin_test_adaptive
 from modelroot.hypotheses.subgroup import SubgroupHypothesis
 from modelroot.schemas.common import Algorithm, HypothesisType, RulesProfile, Status
 from modelroot.schemas.config import AblationConfig, AnalysisConfig, ModelSpec
@@ -191,6 +191,35 @@ class TestExactMarginTest:
         p = exact_margin_test(x1=50, n1=50, x2=0, n2=500, delta=0.05, n_grid=6000)
         assert not np.isnan(p)
         assert 0.0 <= p <= 0.05
+
+    def test_adaptive_exact_margin_small_and_large_holdouts(self) -> None:
+        # Small holdout: certified adaptive matches dense bound with tight slack
+        p_adp, slack_sm = exact_margin_test_adaptive(
+            x1=8, n1=30, x2=10, n2=300, delta=0.05, target_epsilon=5e-4
+        )
+        p_coarse = exact_margin_test(x1=8, n1=30, x2=10, n2=300, delta=0.05, n_grid=200)
+        assert 0.0 <= p_adp <= p_coarse
+        assert slack_sm <= 5e-4 + 1e-12
+
+        # Large real-data holdout scales (n=4727 MAGIC, n=7500 Default Credit)
+        p_strong, slack_lg = exact_margin_test_adaptive(
+            x1=945, n1=1000, x2=100, n2=3727, delta=0.05, target_epsilon=5e-4
+        )
+        assert 0.0 <= p_strong < 0.01
+        assert slack_lg <= 5e-4 + 1e-12
+
+        p_null, slack_null = exact_margin_test_adaptive(
+            x1=200, n1=1000, x2=1200, n2=6500, delta=0.05, target_epsilon=5e-4
+        )
+        assert p_null > 0.5
+        assert slack_null <= 5e-4 + 1e-12
+
+        # Deterministic repeatability
+        p_repeat, slack_repeat = exact_margin_test_adaptive(
+            x1=8, n1=30, x2=10, n2=300, delta=0.05, target_epsilon=5e-4
+        )
+        assert p_repeat == p_adp
+        assert slack_repeat == slack_sm
 
 
 class TestSubgroupHypothesis:
@@ -416,8 +445,8 @@ class TestSubgroupStatisticalFeasibility:
         res = hyp.evaluate(ctx, trig, [])[0]
         assert res.status == Status.rejected
 
-    def test_resolution_limited_holdout_true_effect_inconclusive(self) -> None:
-        # Case A: n_holdout=1500 => epsilon ~= 0.1425 > 0.10 even for 1 candidate
+    def test_large_holdout_adaptive_confirms_true_and_rejects_null(self) -> None:
+        # Case A: n_holdout=1500, 1 candidate, true subgroup effect -> confirmed with adaptive grid
         ctx_large = _make_family_context(
             n_train=500, n_holdout=1500, n_candidate_cols=1, true_ho_effect=True, seed=105
         )
@@ -425,11 +454,9 @@ class TestSubgroupStatisticalFeasibility:
         trig_a = hyp_a.trigger(ctx_large)
         assert trig_a.fired is True
         res_a = hyp_a.evaluate(ctx_large, trig_a, [])[0]
-        assert res_a.status == Status.inconclusive
-        assert res_a.decision.criteria_met.get("resolution_limited") is True
-        assert "resolution limits" in res_a.caveats[0].lower()
+        assert res_a.status == Status.supported
 
-        # Case B: n_holdout=700 (eps ~= 0.0665 <= 0.10), 3 candidates => q_floor ~= 0.122 > 0.10
+        # Case B: n_holdout=700, 3 candidates -> confirmed under BY FDR via adaptive resolution
         ctx_by = _make_family_context(
             n_train=500, n_holdout=700, n_candidate_cols=3, true_ho_effect=True, seed=106
         )
@@ -438,9 +465,28 @@ class TestSubgroupStatisticalFeasibility:
         assert trig_b.fired is True
         assert int(str(trig_b.values["n_candidates"])) == 3
         res_b = hyp_b.evaluate(ctx_by, trig_b, [])[0]
-        assert res_b.status == Status.inconclusive
+        assert res_b.status == Status.supported
 
-    def test_resolution_limited_holdout_null_effect_inconclusive(self) -> None:
+        # Case C: real-data holdout scale (n_holdout=7500) confirms true effect and rejects null
+        ctx_real_true = _make_family_context(
+            n_train=1000, n_holdout=7500, n_candidate_cols=2, true_ho_effect=True, seed=108
+        )
+        hyp_c = SubgroupHypothesis()
+        trig_c = hyp_c.trigger(ctx_real_true)
+        assert trig_c.fired is True
+        res_c = hyp_c.evaluate(ctx_real_true, trig_c, [])[0]
+        assert res_c.status == Status.supported
+
+        ctx_real_null = _make_family_context(
+            n_train=1000, n_holdout=7500, n_candidate_cols=2, true_ho_effect=False, seed=109
+        )
+        hyp_d = SubgroupHypothesis()
+        trig_d = hyp_d.trigger(ctx_real_null)
+        assert trig_d.fired is True
+        res_d = hyp_d.evaluate(ctx_real_null, trig_d, [])[0]
+        assert res_d.status == Status.rejected
+
+    def test_large_holdout_null_effect_rejected(self) -> None:
         ctx = _make_family_context(
             n_train=500, n_holdout=1500, n_candidate_cols=1, true_ho_effect=False, seed=107
         )
@@ -448,13 +494,29 @@ class TestSubgroupStatisticalFeasibility:
         trig = hyp.trigger(ctx)
         assert trig.fired is True
         res = hyp.evaluate(ctx, trig, [])[0]
+        assert res.status == Status.rejected
+
+    def test_resolution_limited_guard_when_discretization_slack_exceeds_fdr(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import modelroot.hypotheses.subgroup as subgroup_mod
+
+        ctx = _make_family_context(
+            n_train=500, n_holdout=1500, n_candidate_cols=1, true_ho_effect=True, seed=105
+        )
+        monkeypatch.setattr(subgroup_mod, "exact_margin_test_adaptive", lambda **_kw: (0.14, 0.14))
+        hyp = SubgroupHypothesis()
+        trig = hyp.trigger(ctx)
+        assert trig.fired is True
+        res = hyp.evaluate(ctx, trig, [])[0]
         assert res.status == Status.inconclusive
         assert res.decision.criteria_met.get("resolution_limited") is True
+        assert "resolution limits" in res.caveats[0].lower()
 
     def test_borderline_certified_q_on_adequate_holdout_rejected(self) -> None:
-        # n_holdout=300 (n1=50, n2=250): min_p_floor ~= 0.0285 <= 0.10, confirmation feasible.
-        # x1=10/50 vs x2=10/250 yields p_cert ~= 0.1102 > 0.10 (borderline, max_g ~= 0.0817 > 0).
-        # Must remain rejected rather than slipping into inconclusive via q_unslacked.
+        # n_holdout=300 (n1=50, n2=250): adaptive slack ~= 0.0003 << 0.10, confirmation feasible.
+        # x1=9/50 (18%) vs x2=10/250 (4%) yields p_cert ~= 0.1285 > 0.10 (borderline).
+        # Must remain rejected rather than slipping into inconclusive.
         n_train, n_holdout = 400, 300
         tr_X = pd.DataFrame({"grp": ["hot"] * 80 + ["norm"] * 320})
         tr_y = pd.Series([i % 2 for i in range(n_train)], name="target")
@@ -466,7 +528,7 @@ class TestSubgroupStatisticalFeasibility:
         ho_X = pd.DataFrame({"grp": ["hot"] * 50 + ["norm"] * 250})
         ho_y = pd.Series([i % 2 for i in range(n_holdout)], name="target")
         ho_preds = ho_y.to_numpy().copy()
-        ho_preds[:10] = 1 - ho_preds[:10]
+        ho_preds[:9] = 1 - ho_preds[:9]
         ho_preds[50:60] = 1 - ho_preds[50:60]
 
         config = AnalysisConfig(
@@ -492,10 +554,13 @@ class TestSubgroupStatisticalFeasibility:
         res = hyp.evaluate(ctx, trig, [])[0]
         assert res.status == Status.rejected
 
-    def test_candidate_blocked_at_lipschitz_floor_under_by_inconclusive(self) -> None:
-        # 1 true slice hits exact_margin_test floor (x1=48/50, x2=0/250 -> p == min_p_floor=0.0285)
-        # while 4 independent null slices stay at high p-values; min_possible_q=0.065 <= 0.10,
-        # yet rank-1 BY q = 0.0285 * 5 * c(5) = 0.325 > 0.10 -> blocked at floor => inconclusive.
+    def test_candidate_blocked_at_adaptive_floor_under_by_inconclusive(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # When discretization slack hits floor (p == floor = 0.0285) while BY q > 0.10
+        # across >= 3 candidates, resolution_limited must keep verdict inconclusive.
+        import modelroot.hypotheses.subgroup as subgroup_mod
+
         rng = np.random.default_rng(303)
         n_train, n_holdout = 500, 300
         tr_data: dict[str, Any] = {"true_grp": ["hot"] * 90 + ["norm"] * (n_train - 90)}
@@ -517,7 +582,6 @@ class TestSubgroupStatisticalFeasibility:
             if hot_count > 0 and rng.uniform() < 0.35:
                 oof_preds[idx] = 1 - oof_preds[idx]
 
-        # Holdout: true_grp has near-100% error vs 0% in complement; null_* have no signal gap
         ho_preds = ho_y.to_numpy().copy()
         ho_preds[:48] = 1 - ho_preds[:48]
 
@@ -538,6 +602,11 @@ class TestSubgroupStatisticalFeasibility:
             col_types=col_types,
             seeds=SeedManager(303),
             thresholds=Thresholds(slice_gap=0.05, slice_min_n=30, slice_fdr_q=0.10),
+        )
+        monkeypatch.setattr(
+            subgroup_mod,
+            "exact_margin_test_adaptive",
+            lambda **kw: (0.0285, 0.0285) if kw["x1"] >= 45 else (0.90, 0.0285),
         )
         hyp = SubgroupHypothesis()
         trig = hyp.trigger(ctx)

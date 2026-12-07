@@ -97,3 +97,36 @@ def test_hard_negative_highcard_injector() -> None:
     assert len(scen.ground_truth.injected) == 0
     assert scen.ground_truth.expected_subtypes.get("leakage:duplicate") is False
     assert scen.ground_truth.expected_subtypes.get("leakage:identifier") is False
+
+
+def test_leak_duplicate_s3_unbounded_dt_produces_positive_oracle_effect() -> None:
+    """S3 duplicate leakage with unbounded decision tree induces measurable inflation >= 0.02."""
+    from modelroot_bench.oracle import oracle_impact
+
+    rng = np.random.default_rng(42)
+    n = 4000
+    f0 = rng.normal(size=n)
+    f1 = rng.normal(size=n)
+    f2 = rng.normal(size=n)
+    y = (f0 + 0.6 * f1 - 0.3 * f2 + rng.normal(scale=0.9, size=n) > 0).astype(int)
+    df = pd.DataFrame({"f0": f0, "f1": f1, "f2": f2, "target": y})
+    spec = _make_dummy_spec()
+
+    mspec = {"algorithm": "decision_tree", "params": {}}
+    scen = LeakDuplicateInjector().apply(df, spec, severity="S3", seed=43, model_spec=mspec)
+    df_tr = scen.df[scen.df["split"] == "train"].drop(columns=["split"])
+    df_ho = scen.df[scen.df["split"] == "test"].drop(columns=["split"])
+    assert len(df_tr) == 2000
+    assert len(df_ho) == 1333
+
+    imp, no_eff = oracle_impact(
+        clean_df=scen.clean_df,
+        scenario_df=scen.df,
+        target="target",
+        clean_model_spec=mspec,
+        scenario_model_spec=scen.model_spec,
+        seed=43,
+        direction=scen.direction,
+    )
+    assert imp >= 0.02
+    assert no_eff is False

@@ -4,6 +4,7 @@
     "dev": ["default_credit", "magic_gamma"],
     "heldout": ["adult_income", "covertype_1v2"]
   },
+  "assignment_sha256": "396e7594aef2a5acc3979d0766cc507b3d58c972c7c2d16a25dfdd0a0ee09c87",
   "datasets": {
     "default_credit": {
       "uci_id": 350,

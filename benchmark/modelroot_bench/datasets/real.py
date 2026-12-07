@@ -11,6 +11,7 @@ registering these datasets does not trigger network requests or disk reads until
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -101,11 +102,65 @@ def get_datasets_config_path() -> Path:
     return _repo_benchmark_dir() / "configs" / "datasets.json"
 
 
+def compute_assignment_sha256(assignment_policy: dict[str, Any]) -> str:
+    """Compute canonical SHA-256 hex digest for the dev/held-out dataset assignment."""
+    canonical = json.dumps(assignment_policy, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def verify_assignment_policy(raw_config: dict[str, Any], *, config_path: Path | None = None) -> str:
+    """Validate immutable dev/held-out dataset role assignment and optional SHA-256 lock."""
+    loc = f" in {config_path}" if config_path is not None else ""
+    policy = raw_config.get("assignment_policy")
+    if not isinstance(policy, dict):
+        raise ValueError(f"Invalid datasets config{loc}: missing 'assignment_policy' object.")
+
+    dev_raw = policy.get("dev")
+    held_raw = policy.get("heldout")
+    if not isinstance(dev_raw, list) or not isinstance(held_raw, list):
+        raise ValueError(
+            f"Invalid assignment_policy{loc}: 'dev' and 'heldout' must be lists of dataset names."
+        )
+
+    computed_sha = compute_assignment_sha256(policy)
+    recorded_sha = raw_config.get("assignment_sha256")
+    if recorded_sha is not None and (
+        not isinstance(recorded_sha, str) or recorded_sha.lower() != computed_sha
+    ):
+        raise ValueError(
+            f"Immutable assignment_sha256 mismatch{loc}: "
+            f"expected {computed_sha}, found {recorded_sha!r}."
+        )
+
+    dev_set = {str(x) for x in dev_raw}
+    held_set = {str(x) for x in held_raw}
+    overlap = sorted(dev_set & held_set)
+    if overlap:
+        raise ValueError(f"Invalid assignment_policy{loc}: overlapping roles for {overlap}.")
+
+    datasets = raw_config.get("datasets")
+    if not isinstance(datasets, dict):
+        raise ValueError(f"Invalid datasets config{loc}: missing 'datasets' object.")
+
+    for name, cfg in datasets.items():
+        if not isinstance(cfg, dict):
+            raise ValueError(f"Invalid dataset entry {name!r}{loc}.")
+        role = cfg.get("role")
+        expected_role = "dev" if name in dev_set else ("heldout" if name in held_set else None)
+        if expected_role is None or role != expected_role:
+            raise ValueError(
+                f"Dataset {name!r} role={role!r} violates immutable assignment_policy{loc}."
+            )
+
+    return computed_sha
+
+
 def load_real_dataset_configs(config_path: Path | None = None) -> dict[str, dict[str, Any]]:
     """Load the immutable real-dataset specification config dictionary."""
     path = config_path or get_datasets_config_path()
     with path.open("r", encoding="utf-8") as f:
         raw = json.load(f)
+    verify_assignment_policy(raw, config_path=path)
     datasets = raw.get("datasets")
     if not isinstance(datasets, dict):
         raise ValueError(f"Invalid datasets config in {path}: missing 'datasets' object.")

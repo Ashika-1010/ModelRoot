@@ -19,7 +19,7 @@ from modelroot_bench.scenario import GroundTruth
 SEVERITY_CONFIGS: dict[str, dict[str, float]] = {
     "S1": {"row_frac": 0.01, "scale_std": 5.0},
     "S2": {"row_frac": 0.03, "scale_std": 8.0},
-    "S3": {"row_frac": 0.06, "scale_std": 12.0},
+    "S3": {"row_frac": 0.05, "scale_std": 12.0},
 }
 
 

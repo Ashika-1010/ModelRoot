@@ -19,8 +19,8 @@ from modelroot_bench.scenario import GroundTruth
 
 SEVERITY_FLIP_RATES: dict[str, float] = {
     "S1": 0.05,
-    "S2": 0.10,
-    "S3": 0.20,
+    "S2": 0.15,
+    "S3": 0.30,
 }
 
 
@@ -40,7 +40,7 @@ class LabelNoiseInjector(Injector):
         inj_seed = SeedManager(seed).spawn("inject:label_noise")
         rng = np.random.default_rng(inj_seed)
 
-        flip_rate = float(params.get("flip_rate", SEVERITY_FLIP_RATES.get(severity, 0.10)))
+        flip_rate = float(params.get("flip_rate", SEVERITY_FLIP_RATES.get(severity, 0.15)))
         if not (0.0 <= flip_rate < 0.5):
             raise ValueError(f"flip_rate must be in [0.0, 0.5), got {flip_rate}.")
 

@@ -253,3 +253,18 @@ def test_distractors_compose_with_failures_and_runner_scoring(
     report = score([rec_dist, rec_multi], n_boot=50, seed=5)
     assert report.n_scenarios == 2
     assert "distractor" in report.fpr_by_class
+
+
+def test_distractor_severity_defaults_match_master_plan() -> None:
+    """Verify distractor severity maps align with MASTER_PLAN §6.3."""
+    from modelroot_bench.inject.label_noise import SEVERITY_FLIP_RATES
+    from modelroot_bench.inject.missing import SEVERITY_MISSING_RATES
+    from modelroot_bench.inject.outliers import SEVERITY_CONFIGS
+
+    assert SEVERITY_FLIP_RATES == {"S1": 0.05, "S2": 0.15, "S3": 0.30}
+    assert SEVERITY_MISSING_RATES == {"S1": 0.10, "S2": 0.30, "S3": 0.50}
+    assert {k: v["row_frac"] for k, v in SEVERITY_CONFIGS.items()} == {
+        "S1": 0.01,
+        "S2": 0.03,
+        "S3": 0.05,
+    }

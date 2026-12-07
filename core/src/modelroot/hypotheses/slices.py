@@ -189,6 +189,122 @@ def exact_margin_test(
     return float(min(1.0, np.nextafter(p_upper, np.inf)))
 
 
+def exact_margin_test_adaptive(
+    x1: int,
+    n1: int,
+    x2: int,
+    n2: int,
+    delta: float = 0.05,
+    target_epsilon: float = 5e-4,
+    init_bins: int = 128,
+    max_rounds: int = 12,
+) -> tuple[float, float]:
+    """Adaptive branch-and-bound exact unconditional margin test for arbitrary holdout sizes.
+
+    Uses a certified upper bound on each subinterval ``[a, b] <= [0, 1 - delta]`` equal to
+    the minimum of:
+    1. First-order stochastic dominance (FOSD) majorant:
+       ``E_{Bin(n2, a)}[P_{Bin(n1, b + delta)}(X1 >= k1_min(X2))]``, valid because
+       ``k2 -> P(X1 >= k1_min(k2))`` is non-increasing in ``k2`` and
+       ``Bin(n2, p2) >=_{st} Bin(n2, a)`` for all ``p2 >= a``.
+    2. Midpoint Lipschitz bound: ``g((a + b) / 2) + (n1 + n2) * (b - a) / 2``.
+
+    Prunes intervals whose certified upper bound cannot exceed the global lower bound or
+    ``0.5 * target_epsilon``, refining only near the supremum until the remaining global
+    discretization gap ``max_ub - best_lb <= target_epsilon`` (or ``max_rounds`` is reached).
+
+    Returns:
+        Tuple of ``(p_certified, discretization_slack)``.
+    """
+    if n1 <= 0 or n2 <= 0:
+        raise ValueError(f"Sample sizes must be positive, got n1={n1}, n2={n2}")
+    if not (0.0 <= delta < 1.0):
+        raise ValueError(f"delta must be in [0, 1), got {delta}")
+    if target_epsilon <= 0.0:
+        raise ValueError(f"target_epsilon must be > 0, got {target_epsilon}")
+    if init_bins < 4:
+        raise ValueError(f"init_bins must be >= 4, got {init_bins}")
+    if max_rounds < 0:
+        raise ValueError(f"max_rounds must be >= 0, got {max_rounds}")
+
+    d_obs = (float(x1) / float(n1)) - (float(x2) / float(n2))
+    k2 = np.arange(n2 + 1, dtype=np.float64)
+    k1_min = np.clip(np.ceil(float(n1) * (d_obs + k2 / float(n2)) - 1e-12).astype(int), 0, n1 + 1)
+    k2_int = np.arange(n2 + 1)
+    lipschitz_const = float(n1 + n2)
+
+    def _tail1(p1: float) -> np.ndarray:
+        if p1 <= 0.0:
+            return np.asarray(k1_min <= 0, dtype=np.float64)
+        if p1 >= 1.0:
+            return np.asarray(k1_min <= n1, dtype=np.float64)
+        return np.where(
+            k1_min <= 0,
+            1.0,
+            np.where(k1_min > n1, 0.0, stats.binom.sf(k1_min - 1, n1, p1)),
+        )
+
+    def _pmf2(p2: float) -> np.ndarray:
+        if p2 <= 0.0:
+            pmf = np.zeros(n2 + 1, dtype=np.float64)
+            pmf[0] = 1.0
+            return pmf
+        if p2 >= 1.0:
+            pmf = np.zeros(n2 + 1, dtype=np.float64)
+            pmf[n2] = 1.0
+            return pmf
+        return np.asarray(stats.binom.pmf(k2_int, n2, p2), dtype=np.float64)
+
+    def _eval_interval(a: float, b: float) -> tuple[float, float]:
+        mid = 0.5 * (a + b)
+        gm = float(np.dot(_pmf2(mid), _tail1(mid + delta)))
+        fosd_ub = float(np.dot(_pmf2(a), _tail1(b + delta)))
+        lip_ub = gm + lipschitz_const * 0.5 * (b - a)
+        return gm, min(fosd_ub, lip_ub)
+
+    edges = np.linspace(0.0, 1.0 - delta, init_bins + 1, dtype=np.float64)
+    active: list[tuple[float, float, float, float]] = []
+    best_lb = 0.0
+    for j in range(init_bins):
+        a = float(edges[j])
+        b = float(edges[j + 1])
+        gm, ub = _eval_interval(a, b)
+        best_lb = max(best_lb, gm)
+        active.append((a, b, gm, ub))
+
+    pruned_ub = 0.0
+    for _ in range(max_rounds):
+        current_max_ub = max([pruned_ub] + [u for _, _, _, u in active])
+        if current_max_ub - best_lb <= target_epsilon:
+            break
+
+        next_active: list[tuple[float, float, float, float]] = []
+        for a, b, gm, ub in active:
+            if ub <= best_lb or ub <= 0.5 * target_epsilon:
+                pruned_ub = max(pruned_ub, ub)
+                continue
+            if ub - gm <= 0.5 * target_epsilon:
+                next_active.append((a, b, gm, ub))
+                continue
+
+            sub_edges = np.linspace(a, b, 5, dtype=np.float64)
+            for s in range(4):
+                sa = float(sub_edges[s])
+                sb = float(sub_edges[s + 1])
+                sgm, sub_ub = _eval_interval(sa, sb)
+                best_lb = max(best_lb, sgm)
+                next_active.append((sa, sb, sgm, sub_ub))
+
+        if not next_active:
+            break
+        active = next_active
+
+    final_ub = max([pruned_ub] + [u for _, _, _, u in active])
+    slack = max(0.0, final_ub - best_lb)
+    p_cert = float(min(1.0, np.nextafter(final_ub, np.inf)))
+    return p_cert, float(slack)
+
+
 def get_slice_mask(df: pd.DataFrame, sl: Slice) -> np.ndarray:
     """Evaluate boolean membership mask for a slice on a dataframe."""
     if sl.feature not in df.columns:

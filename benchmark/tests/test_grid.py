@@ -112,3 +112,33 @@ def test_build_grid_multi_injection_order_subtypes_ids_and_deepcopy() -> None:
     specs1[0].injections[0].expected_subtypes["mutated"] = False
     specs1[0].expected_subtypes["mutated_scen"] = False
     assert cfg == original_cfg
+
+
+def test_load_and_validate_dev_real_m22_grid() -> None:
+    """Validate dev_real_m22 config uses only dev real datasets and covers all M22 classes."""
+    from modelroot_bench.inject.compose import _validate_composition
+
+    cfg = load_grid_config("dev_real_m22")
+    specs = build_grid(cfg)
+    assert len(specs) == 27
+    ids = [s.id for s in specs]
+    assert len(set(ids)) == len(ids)
+
+    datasets = {s.dataset for s in specs}
+    assert datasets == {"default_credit", "magic_gamma"}
+    assert "adult_income" not in datasets
+    assert "covertype_1v2" not in datasets
+    assert all(s.role == "dev" for s in specs)
+
+    for s in specs:
+        if len(s.injections) > 1:
+            _validate_composition(s.injections)
+
+    classes = {s.scenario_class for s in specs}
+    assert classes == {
+        "clean_control",
+        "single_failure",
+        "hard_negative",
+        "distractor",
+        "multi_failure",
+    }

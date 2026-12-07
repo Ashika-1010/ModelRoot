@@ -43,6 +43,22 @@ def _zip_bytes(member_name: str, data: bytes) -> bytes:
     return buf.getvalue()
 
 
+def _write_temp_datasets_config(path: Path, datasets: dict[str, dict[str, Any]]) -> None:
+    from modelroot_bench.datasets.real import compute_assignment_sha256
+
+    policy = {
+        "dev": [name for name, cfg in datasets.items() if cfg.get("role") == "dev"],
+        "heldout": [name for name, cfg in datasets.items() if cfg.get("role") == "heldout"],
+    }
+    payload = {
+        "schema_version": "1.0",
+        "assignment_policy": policy,
+        "assignment_sha256": compute_assignment_sha256(policy),
+        "datasets": datasets,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
 def test_download_data_offline_acquisition_manifest_and_verify(
     tmp_path: Path,
 ) -> None:
@@ -73,8 +89,7 @@ def test_download_data_offline_acquisition_manifest_and_verify(
         "covertype_1v2": {**configs["covertype_1v2"], "subsample_n": 10},
     }
     cfg_path = tmp_path / "datasets.json"
-    cfg_payload = json.dumps({"schema_version": "1.0", "datasets": cfg_subset})
-    cfg_path.write_text(cfg_payload, encoding="utf-8")
+    _write_temp_datasets_config(cfg_path, cfg_subset)
 
     payloads = {
         configs["magic_gamma"]["source_url"]: _zip_bytes("magic04.data", magic_csv),
@@ -222,10 +237,7 @@ def test_download_data_recovery_corrupt_interrupted_preprocess_cache_and_force(
 
     # 4. Safe retry succeeds without --force, populates local manifest & cache
     cfg_path = tmp_path / "cfg.json"
-    cfg_path.write_text(
-        json.dumps({"schema_version": "1.0", "datasets": {"magic_gamma": magic_cfg}}),
-        encoding="utf-8",
-    )
+    _write_temp_datasets_config(cfg_path, {"magic_gamma": magic_cfg})
     fetch_count = 0
 
     def _good_opener(_url: str) -> _MockResponse:

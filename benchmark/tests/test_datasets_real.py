@@ -282,3 +282,189 @@ def test_load_real_dataset_cache_precedence_and_missing_error(
     assert loaded_dc["SEX"].dtype == object
     assert loaded_dc["SEX"].tolist() == ["2", "1"]
     assert pd.api.types.is_integer_dtype(loaded_dc["default_payment_next_month"])
+
+
+def test_assignment_policy_sha256_and_immutability(tmp_path: pytest.TempPathFactory) -> None:
+    import json
+
+    cfg_path = real_mod.get_datasets_config_path()
+    raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    expected_sha = real_mod.compute_assignment_sha256(raw["assignment_policy"])
+    assert raw.get("assignment_sha256") == expected_sha
+    assert raw["assignment_policy"] == {
+        "dev": ["default_credit", "magic_gamma"],
+        "heldout": ["adult_income", "covertype_1v2"],
+    }
+    assert real_mod.verify_assignment_policy(raw, config_path=cfg_path) == expected_sha
+
+    # Tampering assignment_policy without matching hash fails
+    bad_policy = json.loads(json.dumps(raw))
+    bad_policy["assignment_policy"]["dev"] = ["default_credit"]
+    bad_policy["assignment_policy"]["heldout"] = ["adult_income", "covertype_1v2", "magic_gamma"]
+    tampered_file = tmp_path / "tampered_policy.json"  # type: ignore[operator]
+    tampered_file.write_text(json.dumps(bad_policy), encoding="utf-8")
+    with pytest.raises(ValueError, match="assignment_sha256 mismatch"):
+        real_mod.load_real_dataset_configs(tampered_file)
+
+    # Mismatched dataset role fails even if assignment_sha256 is absent
+    bad_role = json.loads(json.dumps(raw))
+    bad_role.pop("assignment_sha256", None)
+    bad_role["datasets"]["adult_income"]["role"] = "dev"
+    role_file = tmp_path / "bad_role.json"  # type: ignore[operator]
+    role_file.write_text(json.dumps(bad_role), encoding="utf-8")
+    with pytest.raises(ValueError, match="violates immutable assignment_policy"):
+        real_mod.load_real_dataset_configs(role_file)
+
+
+def test_all_m22_injectors_apply_to_all_four_real_dataset_schema_stubs() -> None:
+    """Acceptance check: every benchmark injector applies to all 4 real-dataset schema stubs."""
+    import numpy as np
+
+    from modelroot_bench.datasets.registry import DatasetSpec
+    from modelroot_bench.inject import get_injector
+
+    rng = np.random.default_rng(2026)
+    n = 600
+
+    # 1. Default Credit schema stub (categorical numeric codes + continuous features)
+    dc_df = pd.DataFrame(
+        {
+            "LIMIT_BAL": rng.uniform(10000, 200000, size=n),
+            "SEX": pd.Series(rng.choice(["1", "2"], size=n), dtype=object),
+            "EDUCATION": pd.Series(rng.choice(["1", "2", "3"], size=n), dtype=object),
+            "MARRIAGE": pd.Series(rng.choice(["1", "2"], size=n), dtype=object),
+            "AGE": rng.integers(21, 70, size=n),
+            "PAY_0": rng.integers(-1, 3, size=n),
+            "BILL_AMT1": rng.normal(25000, 10000, size=n),
+            "PAY_AMT1": rng.uniform(0, 10000, size=n),
+            "default_payment_next_month": rng.integers(0, 2, size=n),
+        }
+    )
+    # 2. MAGIC Gamma schema stub (pure continuous)
+    mg_df = pd.DataFrame(
+        {
+            "fLength": rng.uniform(10, 150, size=n),
+            "fWidth": rng.uniform(5, 80, size=n),
+            "fSize": rng.uniform(2, 5, size=n),
+            "fAlpha": rng.uniform(0, 90, size=n),
+            "fDist": rng.uniform(20, 300, size=n),
+            "class": rng.integers(0, 2, size=n),
+        }
+    )
+    # 3. Adult Income schema stub (categoricals with missing values + numeric)
+    ad_df = pd.DataFrame(
+        {
+            "age": rng.integers(18, 80, size=n),
+            "workclass": pd.Series(
+                rng.choice(["Private", "Self-emp", None], size=n, p=[0.6, 0.25, 0.15]),
+                dtype=object,
+            ),
+            "education_num": rng.integers(5, 16, size=n),
+            "occupation": pd.Series(
+                rng.choice(["Tech", "Sales", "Exec", None], size=n, p=[0.3, 0.3, 0.3, 0.1]),
+                dtype=object,
+            ),
+            "hours_per_week": rng.integers(20, 60, size=n),
+            "income": rng.integers(0, 2, size=n),
+        }
+    )
+    # 4. Covertype 1v2 schema stub (continuous + decoded categoricals)
+    cov_df = pd.DataFrame(
+        {
+            "Elevation": rng.integers(2000, 3500, size=n),
+            "Aspect": rng.integers(0, 360, size=n),
+            "Slope": rng.integers(0, 45, size=n),
+            "wilderness_area": pd.Series(
+                rng.choice(["area_1", "area_2", "area_3", "area_4"], size=n), dtype=object
+            ),
+            "soil_type": pd.Series(
+                rng.choice(["soil_1", "soil_2", "soil_10", "soil_29"], size=n), dtype=object
+            ),
+            "Cover_Type": rng.integers(0, 2, size=n),
+        }
+    )
+
+    stubs = [
+        (
+            dc_df,
+            DatasetSpec(
+                name="stub_dc",
+                load=lambda: dc_df.copy(),
+                target="default_payment_next_month",
+                positive="1",
+                role="dev",
+                categorical_columns=("SEX", "EDUCATION", "MARRIAGE"),
+            ),
+        ),
+        (
+            mg_df,
+            DatasetSpec(
+                name="stub_mg",
+                load=lambda: mg_df.copy(),
+                target="class",
+                positive="1",
+                role="dev",
+            ),
+        ),
+        (
+            ad_df,
+            DatasetSpec(
+                name="stub_ad",
+                load=lambda: ad_df.copy(),
+                target="income",
+                positive="1",
+                role="heldout",
+                categorical_columns=("workclass", "occupation"),
+            ),
+        ),
+        (
+            cov_df,
+            DatasetSpec(
+                name="stub_cov",
+                load=lambda: cov_df.copy(),
+                target="Cover_Type",
+                positive="1",
+                role="heldout",
+                categorical_columns=("wilderness_area", "soil_type"),
+            ),
+        ),
+    ]
+
+    single_injectors = [
+        ("clean_control", ""),
+        ("overfitting", "S1"),
+        ("imbalance", "S1"),
+        ("leak_duplicate", "S1"),
+        ("leak_identifier", "S1"),
+        ("leak_proxy", "S2"),
+        ("subgroup", "S2"),
+        ("shift", "S2"),
+        ("hard_negative_highcard", ""),
+        ("hard_negative_separable", ""),
+        ("hard_negative_strong", ""),
+        ("label_noise", "S1"),
+        ("missing", "S1"),
+        ("outliers", "S1"),
+    ]
+
+    for stub_df, spec in stubs:
+        for label, sev in single_injectors:
+            scen = get_injector(label).apply(df=stub_df, dataset_spec=spec, severity=sev, seed=7)
+            assert set(pd.to_numeric(scen.df[spec.target]).unique()).issubset({0, 1})
+            assert scen.df[spec.target].nunique() == 2
+
+        comp_scen = get_injector("compose").apply(
+            df=stub_df,
+            dataset_spec=spec,
+            severity="",
+            seed=7,
+            params={
+                "injections": [
+                    {"label": "label_noise", "severity": "S1"},
+                    {"label": "shift", "severity": "S2"},
+                ]
+            },
+        )
+        assert [f.label for f in comp_scen.ground_truth.injected] == ["shift"]
+        assert comp_scen.ground_truth.distractors == ["label_noise"]
+        assert comp_scen.current_df is not None

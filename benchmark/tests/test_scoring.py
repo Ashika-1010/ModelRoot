@@ -10,6 +10,7 @@ from modelroot_bench.scenario import (
     BenchmarkRecord,
     GroundTruth,
     InjectedFailure,
+    InjectionSpec,
     ScenarioResult,
     ScenarioSpec,
 )
@@ -545,3 +546,125 @@ def test_subtype_backward_compatibility_m13() -> None:
     assert leak_m.tp == 1
     assert leak_m.fn == 1
     assert leak_m.recall == 0.5
+
+
+def test_distractor_overfitting_confusion_reporting() -> None:
+    """Verify M22 distractor confusion with overfitting is tracked raw, strict, and adjusted."""
+    recs = [
+        # Label-noise distractor falsely flags overfitting (not in control) -> lenient & strict FP
+        BenchmarkRecord(
+            spec=ScenarioSpec(
+                id="d_ln",
+                dataset="default_credit",
+                model_spec={"algorithm": "decision_tree", "params": {"max_depth": 6}},
+                scenario_class="distractor",
+                injections=[InjectionSpec(label="label_noise", severity="S2")],
+                seed=42,
+            ),
+            ground_truth=GroundTruth(injected=[], distractors=["label_noise"], impact=0.05),
+            result=ScenarioResult(
+                scenario_id="d_ln",
+                statuses={"overfitting": "supported"},
+                control_statuses={"overfitting": "not_triggered"},
+            ),
+        ),
+        # Missing distractor flags overfitting weakly, but already natural in clean control
+        BenchmarkRecord(
+            spec=ScenarioSpec(
+                id="d_miss",
+                dataset="default_credit",
+                model_spec={"algorithm": "decision_tree", "params": {"max_depth": 6}},
+                scenario_class="distractor",
+                injections=[InjectionSpec(label="missing", severity="S2")],
+                seed=42,
+            ),
+            ground_truth=GroundTruth(injected=[], distractors=["missing"], impact=0.03),
+            result=ScenarioResult(
+                scenario_id="d_miss",
+                statuses={"overfitting": "weakly_supported"},
+                control_statuses={"overfitting": "weakly_supported"},
+            ),
+        ),
+        # Outliers distractor has no false positives
+        BenchmarkRecord(
+            spec=ScenarioSpec(
+                id="d_out",
+                dataset="magic_gamma",
+                model_spec={"algorithm": "decision_tree", "params": {"max_depth": 6}},
+                scenario_class="distractor",
+                injections=[InjectionSpec(label="outliers", severity="S2")],
+                seed=42,
+            ),
+            ground_truth=GroundTruth(injected=[], distractors=["outliers"], impact=0.01),
+            result=ScenarioResult(
+                scenario_id="d_out",
+                statuses={"overfitting": "not_triggered"},
+                control_statuses={"overfitting": "not_triggered"},
+            ),
+        ),
+    ]
+
+    report = score(recs, bootstrap=False)
+    doc = report.distractor_overfitting_confusion
+    assert doc.n_distractor_scenarios == 3
+    assert doc.lenient_overfitting_fp == 2
+    assert doc.strict_overfitting_fp == 1
+    assert doc.adjusted_lenient_overfitting_fp == 1
+    assert doc.adjusted_strict_overfitting_fp == 1
+    assert abs(doc.lenient_rate - (2 / 3)) < 1e-9
+    assert abs(doc.strict_rate - (1 / 3)) < 1e-9
+    assert abs(doc.adjusted_lenient_rate - (1 / 3)) < 1e-9
+    assert doc.by_distractor["label_noise"].raw_fpr == 1.0
+    assert doc.by_distractor["missing"].raw_fpr == 1.0
+    assert doc.by_distractor["missing"].adjusted_fpr == 0.0
+    assert doc.by_distractor["outliers"].raw_fpr == 0.0
+
+    table = report.summary_table()
+    assert "Distractor FPR" in table
+    assert "Distractor->Overfit" in table
+
+
+def test_multi_failure_jaccard_normalizes_parent_and_subtype_labels() -> None:
+    """Multi-failure Jaccard must not double-count parent + subtype labels for H2/H4 or H3."""
+    recs = [
+        # 1. imbalance:distortion supported should match imbalance without double-counting
+        _make_record(
+            "mf_imb_of",
+            "multi_failure",
+            ["imbalance", "overfitting"],
+            {
+                "imbalance:distortion": "supported",
+                "imbalance:harm": "inconclusive",
+                "overfitting": "supported",
+            },
+            expected_subtypes={"imbalance:distortion": True},
+        ),
+        # 2. leakage:identifier + subgroup:intrinsic_or_unresolved should match 1.0 (not 2/4)
+        _make_record(
+            "mf_id_sg",
+            "multi_failure",
+            ["leakage:identifier", "subgroup"],
+            {
+                "leakage:identifier": "supported",
+                "subgroup:intrinsic_or_unresolved": "supported",
+            },
+        ),
+        # 3. Mixed parent ground truth with H3 subtype -> preserves H3 subtype granularity
+        _make_record(
+            "mf_sub_gt",
+            "multi_failure",
+            ["subgroup:representation_related", "leakage:target_proxy"],
+            {
+                "subgroup:representation_related": "supported",
+                "leakage:target_proxy": "supported",
+            },
+        ),
+    ]
+
+    report = score(recs, bootstrap=False)
+    assert report.attribution.n_multi_failure == 3
+    assert report.attribution.jaccard_strict == 1.0
+    # Subtype-level metrics remain tracked separately
+    assert report.strict_metrics["imbalance:distortion"].tp == 1
+    assert report.strict_metrics["leakage:identifier"].tp == 1
+    assert report.strict_metrics["leakage:target_proxy"].tp == 1

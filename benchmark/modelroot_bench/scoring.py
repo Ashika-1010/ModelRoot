@@ -20,6 +20,7 @@ ModelRoot Master Plan:
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
@@ -128,6 +129,23 @@ class BootstrapCI(BaseModel):
     clean_control_fpr: tuple[float, float] | None = None
 
 
+class DistractorOverfittingConfusion(BaseModel):
+    """Breakdown of overfitting false positives triggered on distractor scenarios."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n_distractor_scenarios: int = 0
+    lenient_overfitting_fp: int = 0
+    strict_overfitting_fp: int = 0
+    adjusted_lenient_overfitting_fp: int = 0
+    adjusted_strict_overfitting_fp: int = 0
+    lenient_rate: float = 0.0
+    strict_rate: float = 0.0
+    adjusted_lenient_rate: float = 0.0
+    adjusted_strict_rate: float = 0.0
+    by_distractor: dict[str, ClassFPR] = Field(default_factory=dict)
+
+
 class ScoreReport(BaseModel):
     """Comprehensive benchmark scoring report."""
 
@@ -139,6 +157,9 @@ class ScoreReport(BaseModel):
     macro_lenient: MetricScore = Field(default_factory=MetricScore)
     macro_strict: MetricScore = Field(default_factory=MetricScore)
     fpr_by_class: dict[str, ClassFPR] = Field(default_factory=dict)
+    distractor_overfitting_confusion: DistractorOverfittingConfusion = Field(
+        default_factory=DistractorOverfittingConfusion
+    )
     attribution: AttributionMetrics = Field(default_factory=AttributionMetrics)
     reliability_table: dict[str, ReliabilityEntry] = Field(default_factory=dict)
     severity_response: dict[str, SeverityResponseEntry] = Field(default_factory=dict)
@@ -179,6 +200,17 @@ class ScoreReport(BaseModel):
             lines.append(
                 f"{'Clean Control FPR':<25} {clean_fpr.raw_fpr:.4f} "
                 f"(adj: {clean_fpr.adjusted_fpr:.4f})"
+            )
+        dist_fpr = self.fpr_by_class.get("distractor")
+        if dist_fpr and dist_fpr.n_scenarios > 0:
+            lines.append(
+                f"{'Distractor FPR':<25} {dist_fpr.raw_fpr:.4f} (adj: {dist_fpr.adjusted_fpr:.4f})"
+            )
+        doc = self.distractor_overfitting_confusion
+        if doc.n_distractor_scenarios > 0:
+            lines.append(
+                f"{'Distractor->Overfit':<25} {doc.lenient_rate:.4f} "
+                f"(strict: {doc.strict_rate:.4f}, adj: {doc.adjusted_lenient_rate:.4f})"
             )
         if self.attribution.top1_accuracy is not None:
             lines.append(f"{'Top-1 Accuracy':<25} {self.attribution.top1_accuracy:.4f}")
@@ -232,6 +264,21 @@ def _aggregate_statuses(raw_statuses: dict[str, str]) -> dict[str, str]:
         aggregated[t] = _best_status(stat_list)
 
     return aggregated
+
+
+def _normalize_failure_set(labels: Iterable[str]) -> set[str]:
+    """Normalize labels for multi-failure Jaccard without parent/subtype double-counting."""
+    canon = {_canonicalize_label(lbl) for lbl in labels}
+    has_h3_subtype = any(_type_level_name(lbl) == "leakage" and _is_subtype(lbl) for lbl in canon)
+    normalized: set[str] = set()
+    for lbl in canon:
+        t = _type_level_name(lbl)
+        if t == "leakage":
+            if _is_subtype(lbl) or not has_h3_subtype:
+                normalized.add(lbl)
+        else:
+            normalized.add(t)
+    return normalized
 
 
 def _is_detected(status: str, strict: bool) -> bool:
@@ -376,6 +423,66 @@ def score(
             adjusted_fpr=adj_rate,
         )
 
+    # 3b. Distractor confusion with overfitting (raw & adjusted, lenient & strict)
+    dist_records = [r for r in records if r.spec.scenario_class == "distractor"]
+    n_dist = len(dist_records)
+    len_of_fp = 0
+    str_of_fp = 0
+    adj_len_of_fp = 0
+    adj_str_of_fp = 0
+    dist_type_counts: dict[str, list[tuple[bool, bool]]] = defaultdict(list)
+
+    for rec in dist_records:
+        res = rec.result or ScenarioResult(scenario_id=rec.spec.id)
+        statuses = _aggregate_statuses(res.statuses)
+        ctrl_statuses = _aggregate_statuses(res.control_statuses)
+        of_st = statuses.get("overfitting", "not_triggered")
+        ctrl_of_st = ctrl_statuses.get("overfitting", "not_triggered")
+
+        len_det = _is_detected(of_st, strict=False)
+        str_det = _is_detected(of_st, strict=True)
+        adj_len = len_det and not _is_detected(ctrl_of_st, strict=False)
+        adj_str = str_det and not _is_detected(ctrl_of_st, strict=True)
+
+        if len_det:
+            len_of_fp += 1
+        if str_det:
+            str_of_fp += 1
+        if adj_len:
+            adj_len_of_fp += 1
+        if adj_str:
+            adj_str_of_fp += 1
+
+        dist_labels = rec.ground_truth.distractors or ["unspecified"]
+        for d_lbl in dist_labels:
+            dist_type_counts[_canonicalize_label(d_lbl)].append((len_det, adj_len))
+
+    by_distractor: dict[str, ClassFPR] = {}
+    for d_lbl, pairs in sorted(dist_type_counts.items()):
+        n_d = len(pairs)
+        raw_d = sum(1 for raw_hit, _ in pairs if raw_hit)
+        adj_d = sum(1 for _, adj_hit in pairs if adj_hit)
+        by_distractor[d_lbl] = ClassFPR(
+            n_scenarios=n_d,
+            n_false_positive_scenarios=raw_d,
+            raw_fpr=(raw_d / n_d) if n_d > 0 else 0.0,
+            n_adjusted_fp_scenarios=adj_d,
+            adjusted_fpr=(adj_d / n_d) if n_d > 0 else 0.0,
+        )
+
+    distractor_overfitting_confusion = DistractorOverfittingConfusion(
+        n_distractor_scenarios=n_dist,
+        lenient_overfitting_fp=len_of_fp,
+        strict_overfitting_fp=str_of_fp,
+        adjusted_lenient_overfitting_fp=adj_len_of_fp,
+        adjusted_strict_overfitting_fp=adj_str_of_fp,
+        lenient_rate=(len_of_fp / n_dist) if n_dist > 0 else 0.0,
+        strict_rate=(str_of_fp / n_dist) if n_dist > 0 else 0.0,
+        adjusted_lenient_rate=(adj_len_of_fp / n_dist) if n_dist > 0 else 0.0,
+        adjusted_strict_rate=(adj_str_of_fp / n_dist) if n_dist > 0 else 0.0,
+        by_distractor=by_distractor,
+    )
+
     # 4. Attribution: Top-1 Accuracy & MRR for single-failure; Jaccard for multi-failure
     single_failures = [r for r in records if r.spec.scenario_class == "single_failure"]
     n_single = len(single_failures)
@@ -424,12 +531,12 @@ def score(
 
     for rec in multi_failures:
         res = rec.result or ScenarioResult(scenario_id=rec.spec.id)
-        g_set = {_canonicalize_label(i.label) for i in rec.ground_truth.injected}
-        s_star = {
-            _canonicalize_label(k)
+        g_set = _normalize_failure_set(i.label for i in rec.ground_truth.injected)
+        s_star = _normalize_failure_set(
+            k
             for k, st in _aggregate_statuses(res.statuses).items()
             if _is_detected(st, strict=True)
-        }
+        )
         union_len = len(g_set | s_star)
         jaccard = (len(g_set & s_star) / union_len) if union_len > 0 else 1.0
         jaccard_scores.append(jaccard)
@@ -562,6 +669,7 @@ def score(
         macro_lenient=macro_lenient,
         macro_strict=macro_strict,
         fpr_by_class=fpr_by_class,
+        distractor_overfitting_confusion=distractor_overfitting_confusion,
         attribution=attribution,
         reliability_table=reliability_table,
         severity_response=severity_response,

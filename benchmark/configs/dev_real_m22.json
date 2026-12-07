@@ -1,0 +1,304 @@
+{
+  "name": "dev_real_m22",
+  "description": "M22 development real-data benchmark across Default Credit (#350) and MAGIC Gamma (#159): clean controls, H1-H5 failures, hard negatives, distractors, and multi-failure compositions. Held-out Adult (#2) and Covertype (#31) are strictly excluded until M24.",
+  "scenarios": [
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "clean_control",
+      "injections": [],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "clean_control",
+      "injections": [],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "overfitting", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "overfitting", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "imbalance", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "imbalance", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "leak_duplicate", "severity": "S3"}
+      ],
+      "seed": 43,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "leak_identifier", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "leak_proxy", "severity": "S3"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "leak_proxy", "severity": "S3t"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "subgroup", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "subgroup", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "shift", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "single_failure",
+      "injections": [
+        {"label": "shift", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "hard_negative",
+      "injections": [
+        {"label": "hard_negative_highcard", "severity": ""}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "hard_negative",
+      "injections": [
+        {"label": "hard_negative_strong", "severity": ""}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "distractor",
+      "injections": [
+        {"label": "label_noise", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "distractor",
+      "injections": [
+        {"label": "label_noise", "severity": "S3"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "distractor",
+      "injections": [
+        {"label": "missing", "severity": "S3"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "distractor",
+      "injections": [
+        {"label": "missing", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "distractor",
+      "injections": [
+        {"label": "outliers", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "distractor",
+      "injections": [
+        {"label": "outliers", "severity": "S3"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "multi_failure",
+      "injections": [
+        {"label": "imbalance", "severity": "S1"},
+        {"label": "overfitting", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "multi_failure",
+      "injections": [
+        {"label": "leak_identifier", "severity": "S2"},
+        {"label": "subgroup", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "multi_failure",
+      "injections": [
+        {"label": "subgroup", "severity": "S2"},
+        {"label": "shift", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "default_credit",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "multi_failure",
+      "injections": [
+        {"label": "label_noise", "severity": "S2"},
+        {"label": "overfitting", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    },
+    {
+      "dataset": "magic_gamma",
+      "model": "decision_tree",
+      "params": {"max_depth": 6},
+      "scenario_class": "multi_failure",
+      "injections": [
+        {"label": "missing", "severity": "S2"},
+        {"label": "shift", "severity": "S2"}
+      ],
+      "seed": 42,
+      "role": "dev"
+    }
+  ]
+}

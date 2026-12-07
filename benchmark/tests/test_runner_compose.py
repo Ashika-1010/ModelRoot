@@ -638,7 +638,7 @@ def test_runner_forwards_dataset_categorical_columns_to_oracle_and_core_metadata
     n = 300
     df = pd.DataFrame(
         {
-            "SEX": rng.choice(["1", "2"], size=n),
+            "SEX": rng.choice(["1", "2", "3"], size=n, p=[0.60, 0.20, 0.20]),
             "LIMIT_BAL": rng.normal(50000, 10000, size=n),
             "target": rng.integers(0, 2, size=n),
         }
@@ -808,8 +808,8 @@ def test_runner_grid_to_execute_scenario_end_to_end_real_oracle_and_diagnose() -
         n_features=8,
         n_informative=6,
         n_redundant=2,
-        class_sep=1.5,
-        flip_y=0.02,
+        class_sep=1.0,
+        flip_y=0.10,
         seed=101,
     )
     df["segment"] = rng.choice(["s0", "s1", "s2", "s3", "s4"], size=len(df))

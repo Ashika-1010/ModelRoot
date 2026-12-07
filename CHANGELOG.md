@@ -269,3 +269,25 @@ Versions correspond to milestones; semantic versioning begins at v1.0 (M36).
 - `benchmark/modelroot_bench/inject/hard_negative_strong.py`: `HardNegativeStrongInjector` negative control for strong predictive features.
 - `benchmark/configs/mini.json`: Extended mini grid to 24 scenarios covering M15 duplicate and identifier leakage, M16 target-proxy leakage, and negative controls.
 - 45 new unit and benchmark tests covering single feature scoring, flip effect, status capping property invariants, proxy injection, and mini grid execution.
+
+## [Unreleased — M22] — 2026-12-06
+
+### Added
+
+- `benchmark/configs/datasets.json` & `benchmark/scripts/download_data.py`: Official UCI dataset registry (`default_credit` #350 and `magic_gamma` #159 as `dev`; `adult_income` #2 and `covertype_1v2` #31 as `heldout`), immutable `assignment_sha256` verification (`verify_assignment_policy`, `compute_assignment_sha256`), and SHA-256-verified dataset acquisition/caching (`manifest.json`).
+- `benchmark/modelroot_bench/datasets/real.py`: Offline-testable preprocessing loaders, categorical metadata propagation (`SEX`, `EDUCATION`, `MARRIAGE`; `wilderness_area`, `soil_type`), and strict target/schema validation for all four real datasets.
+- `benchmark/modelroot_bench/inject/`:
+  - Distractor injectors: `label_noise.py` (`LabelNoiseInjector`), `missing.py` (`MissingInjector`), and `outliers.py` (`OutliersInjector`).
+  - Multi-failure composition engine: `compose.py` (`ComposedInjector`) with compatibility/ordering guards, deterministic spawned component seeds, ground-truth/metadata/subtype merging, and `current_df` preservation checks.
+- `benchmark/modelroot_bench/runner.py` & `grid.py`: Multi-injection dispatch routing through `ComposedInjector` and categorical metadata forwarding to both `oracle_impact()` and `diagnose()`.
+- `benchmark/modelroot_bench/scoring.py`: Added `DistractorOverfittingConfusion` (`distractor_overfitting_confusion`) reporting raw, strict, adjusted, and per-distractor overfitting confusion rates on distractor scenarios.
+- `benchmark/configs/dev_real_m22.json` & `benchmark/results/dev_real_m22_score.json`: 27-scenario real-data development benchmark suite covering `default_credit` and `magic_gamma` across clean controls, H1–H5 single failures, hard negatives, distractors, and multi-failure compositions, executed and documented in `benchmark/README.md`.
+- Unit, integration, and CI schema-stub tests in `test_datasets_real.py`, `test_download_data.py`, `test_injectors_distractors.py`, `test_compose.py`, `test_runner_compose.py`, `test_scoring.py`, and `test_grid.py`.
+
+### Fixed (Post-Audit M22 Quality Corrections)
+
+- **Subgroup adaptive exact margin resolution (`core/src/modelroot/hypotheses/slices.py`, `subgroup.py`):** Replaced fixed `n_grid_eval=5000` discretization with `exact_margin_test_adaptive(...)` branch-and-bound using First-Order Stochastic Dominance (FOSD) majorants and midpoint Lipschitz bounds, eliminating false `resolution_limited` inconclusive results on large holdouts while preserving finite-sample validity and `slice_fdr_q=0.10`.
+- **Overfitting holdout sample allocation (`benchmark/modelroot_bench/inject/overfitting.py`):** Replaced the `n_holdout <= 300` cap with `min(2000, max(200, total_rows // 4))` so large datasets obtain adequate paired bootstrap precision (`ci_width_max=0.10`).
+- **Localized subgroup categorical selection (`benchmark/modelroot_bench/inject/subgroup.py`):** Restricted categorical slice lookup to levels between `5%` and `min(40%, target_frac + 15%)` share closest to `target_frac` (with fallback to synthetic `user_segment`), preventing broad majority categories (`SEX == "2"` at ~60%) from masking subgroup signals.
+- **Distractor §6.3 severity alignment (`benchmark/modelroot_bench/inject/{label_noise,missing,outliers}.py`):** Aligned defaults with MASTER_PLAN §6.3 (`label_noise`: `5/15/30%`, `missing`: `10/30/50%`, `outliers`: `1/3/5%`).
+- **Duplicate leakage scenario & key normalization (`benchmark/configs/dev_real_m22.json`, `leak_proxy.py`, `scoring.py`):** Updated `magic_gamma` `leak_duplicate` to `S3` with unbounded `decision_tree` (`{}`) so `oracle_impact >= 0.02`; normalized `LeakProxyInjector.expected_subtypes` to `"leakage:target_proxy"`; normalized multi-failure Jaccard sets via `_normalize_failure_set` to prevent parent/subtype double-counting.

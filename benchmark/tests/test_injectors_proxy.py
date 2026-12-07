@@ -47,7 +47,7 @@ def test_leak_proxy_s1_adds_noisy_proxy() -> None:
     assert scen.direction == "inflation"
     assert "proxy" in scen.df.columns
     assert scen.ground_truth.injected[0].label == "leakage:target_proxy"
-    assert scen.ground_truth.expected_subtypes.get("target_proxy") is True
+    assert scen.ground_truth.expected_subtypes.get("leakage:target_proxy") is True
     assert scen.current_df is None
 
 

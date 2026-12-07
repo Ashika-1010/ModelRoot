@@ -65,8 +65,10 @@ class OverfittingInjector(Injector):
         total_rows = len(df)
         target_col = dataset_spec.target
 
-        # Reserve holdout rows (at least 200 for power gate, preferably 250-300)
-        n_holdout = min(300, max(200, total_rows // 4))
+        # Reserve holdout rows: target up to 2,000 rows on large datasets so paired bootstrap
+        # macro_f1 CI width reliably meets ci_width_max=0.10 (vs artificial <=300 cap),
+        # while scaling down proportionally on small fixtures (>=200 for power gate).
+        n_holdout = min(2000, max(200, total_rows // 4))
         n_max_train = total_rows - n_holdout
         n_train = min(n_desired_train, n_max_train)
 
