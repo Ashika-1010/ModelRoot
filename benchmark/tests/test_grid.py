@@ -142,3 +142,46 @@ def test_load_and_validate_dev_real_m22_grid() -> None:
         "distractor",
         "multi_failure",
     }
+
+
+def test_load_and_validate_full_grid() -> None:
+    """Validate M23 full.json (~860 scenarios) structure, datasets, roles, and compositions."""
+    from modelroot_bench.inject.compose import _validate_composition
+
+    cfg = load_grid_config("full")
+    assert cfg["name"] == "full"
+    specs = build_grid(cfg)
+    assert len(specs) == 864
+
+    ids = [s.id for s in specs]
+    assert len(set(ids)) == len(ids)
+
+    datasets = {s.dataset for s in specs}
+    assert datasets == {"default_credit", "magic_gamma", "adult_income", "covertype_1v2"}
+
+    dev_specs = [s for s in specs if s.role == "dev"]
+    heldout_specs = [s for s in specs if s.role == "heldout"]
+    assert len(dev_specs) == 432
+    assert len(heldout_specs) == 432
+    assert {s.dataset for s in dev_specs} == {"default_credit", "magic_gamma"}
+    assert {s.dataset for s in heldout_specs} == {"adult_income", "covertype_1v2"}
+
+    algos = {
+        s.model_spec["algorithm"] if isinstance(s.model_spec, dict) else s.model_spec.algorithm
+        for s in specs
+    }
+    assert algos == {"decision_tree", "random_forest", "logistic_regression"}
+    assert {s.seed for s in specs} == {42, 43, 44}
+
+    classes = {s.scenario_class for s in specs}
+    assert classes == {
+        "clean_control",
+        "single_failure",
+        "hard_negative",
+        "distractor",
+        "multi_failure",
+    }
+
+    for s in specs:
+        if len(s.injections) > 1:
+            _validate_composition(s.injections)

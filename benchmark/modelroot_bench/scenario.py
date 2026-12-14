@@ -131,6 +131,8 @@ class ScenarioResult(BaseModel):
         control_statuses: Statuses from matching clean control (for adjusted FP).
         effects: Additive mapping of hypothesis label to effect delta (for MRR).
         ranking: Additive ordered list of hypothesis labels from top to bottom.
+        status: Execution status ('completed' or 'error' on timeout/failure).
+        error: Optional error detail when status == 'error'.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -143,6 +145,8 @@ class ScenarioResult(BaseModel):
     control_statuses: dict[str, str] = Field(default_factory=dict)
     effects: dict[str, float] = Field(default_factory=dict)
     ranking: list[str] = Field(default_factory=list)
+    status: Literal["completed", "error"] = "completed"
+    error: str | None = None
 
 
 class BenchmarkRecord(BaseModel):

@@ -6,12 +6,22 @@ clean-control baseline execution, and the actual ModelRoot ``diagnose()`` pipeli
 
 from __future__ import annotations
 
+import concurrent.futures
+import contextlib
 import copy
+import ctypes
+import signal
+import sys
 import tempfile
 import time
-from collections.abc import Callable
+import warnings
+from collections import deque
+from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from ctypes import wintypes
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pandas as pd
 from modelroot.engine.pipeline import diagnose
@@ -21,9 +31,16 @@ from modelroot_bench.datasets.registry import get_dataset
 from modelroot_bench.inject import get_injector
 from modelroot_bench.inject.base import InjectedScenario
 from modelroot_bench.inject.compose import _merge_expected_subtypes
+from modelroot_bench.io import (
+    append_jsonl_record,
+    load_resumable_records,
+    rewrite_jsonl_atomic,
+)
 from modelroot_bench.oracle import oracle_impact
 from modelroot_bench.scenario import (
     BenchmarkRecord,
+    GroundTruth,
+    InjectedFailure,
     ScenarioResult,
     ScenarioSpec,
 )
@@ -328,3 +345,528 @@ def execute_scenario(
         ground_truth=injected_scen.ground_truth,
         result=res,
     )
+
+
+_WORKER_CONTROL_CACHE: dict[tuple[str, str, int], dict[str, str]] = {}
+
+
+def _worker_noop(_worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None = None) -> bool:
+    """Trivial picklable task used to warm worker imports before timeout clocks start."""
+    return True
+
+
+def _model_algo(spec: ScenarioSpec) -> str:
+    ms = spec.model_spec
+    if isinstance(ms, dict):
+        return str(ms.get("algorithm", "random_forest"))
+    return str(ms.algorithm)
+
+
+def _make_error_record(spec: ScenarioSpec, error_msg: str, runtime_s: float) -> BenchmarkRecord:
+    """Create a valid BenchmarkRecord with status='error' for failed/timed-out scenarios."""
+    distractor_labels = {"label_noise", "missing", "outliers"}
+    injected = [
+        InjectedFailure(label=inj.label, severity=inj.severity)
+        for inj in spec.injections
+        if inj.label.strip().lower() not in distractor_labels
+        and not inj.label.strip().lower().startswith("hard_negative")
+    ]
+    distractors = [
+        inj.label for inj in spec.injections if inj.label.strip().lower() in distractor_labels
+    ]
+    gt = GroundTruth(
+        injected=injected,
+        distractors=distractors,
+        impact=0.0,
+        no_effect=True,
+        expected_subtypes=dict(spec.expected_subtypes),
+    )
+    res = ScenarioResult(
+        scenario_id=spec.id,
+        statuses={},
+        top1=None,
+        runtime_s=max(0.0, float(runtime_s)),
+        analysis_hash="",
+        control_statuses={},
+        effects={},
+        ranking=[],
+        status="error",
+        error=error_msg,
+    )
+    return BenchmarkRecord(spec=spec, ground_truth=gt, result=res)
+
+
+def _execute_scenario_worker(
+    spec_payload: dict[str, Any],
+    seed_control_cache: dict[tuple[str, str, int], dict[str, str]] | None = None,
+    worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None = None,
+) -> dict[str, Any]:
+    """Top-level picklable worker entry point for ProcessPoolExecutor."""
+    spec = ScenarioSpec.model_validate(spec_payload)
+    if seed_control_cache:
+        for k, v in seed_control_cache.items():
+            _WORKER_CONTROL_CACHE.setdefault(k, dict(v))
+    if worker_fn is not None:
+        rec = worker_fn(spec)
+    else:
+        rec = execute_scenario(spec, control_cache=_WORKER_CONTROL_CACHE)
+    return rec.model_dump(mode="json")
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_: ClassVar[list[tuple[str, Any]]] = [
+        ("ReadOperationCount", ctypes.c_uint64),
+        ("WriteOperationCount", ctypes.c_uint64),
+        ("OtherOperationCount", ctypes.c_uint64),
+        ("ReadTransferCount", ctypes.c_uint64),
+        ("WriteTransferCount", ctypes.c_uint64),
+        ("OtherTransferCount", ctypes.c_uint64),
+    ]
+
+
+class _JobBasicLimitInfo(ctypes.Structure):
+    _fields_: ClassVar[list[tuple[str, Any]]] = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class _JobExtendedLimitInfo(ctypes.Structure):
+    _fields_: ClassVar[list[tuple[str, Any]]] = [
+        ("BasicLimitInformation", _JobBasicLimitInfo),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+class _WinWorkerJob:
+    """Windows Job Object with KILL_ON_JOB_CLOSE so workers die if parent is hard-killed."""
+
+    def __init__(self) -> None:
+        self._kernel32: Any = None
+        self._handle: int | None = None
+        self.assigned_pids: set[int] = set()
+        self.unavailable_reason: str | None = None
+        if sys.platform != "win32":
+            self.unavailable_reason = "not win32"
+            return
+        win_dll = getattr(ctypes, "WinDLL", None)
+        if win_dll is None:
+            self.unavailable_reason = "ctypes.WinDLL unavailable"
+            warnings.warn(
+                "Windows Job Object worker cleanup unavailable (ctypes.WinDLL missing).",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return
+        try:
+            k32 = win_dll("kernel32", use_last_error=True)
+            k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            k32.SetInformationJobObject.argtypes = [
+                wintypes.HANDLE,
+                ctypes.c_int,
+                wintypes.LPVOID,
+                wintypes.DWORD,
+            ]
+            k32.SetInformationJobObject.restype = wintypes.BOOL
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            k32.AssignProcessToJobObject.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                err = ctypes.get_last_error()
+                self.unavailable_reason = f"CreateJobObjectW failed (winerr={err})"
+                warnings.warn(
+                    f"Windows Job Object setup failed ({self.unavailable_reason}); "
+                    "hard-killing the parent process may leave worker processes running.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
+            info = _JobExtendedLimitInfo()
+            info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            ok = k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+            if not ok:
+                err = ctypes.get_last_error()
+                k32.CloseHandle(job)
+                self.unavailable_reason = f"SetInformationJobObject failed (winerr={err})"
+                warnings.warn(
+                    f"Windows Job Object configuration failed ({self.unavailable_reason}); "
+                    "hard-killing the parent process may leave worker processes running.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
+            self._kernel32 = k32
+            self._handle = int(job)
+        except OSError as exc:
+            self._handle = None
+            self.unavailable_reason = f"Job Object setup error: {exc}"
+            warnings.warn(
+                f"Windows Job Object setup failed ({self.unavailable_reason}); "
+                "hard-killing the parent process may leave worker processes running.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+    @property
+    def active(self) -> bool:
+        return self._handle is not None and self._kernel32 is not None
+
+    def assign_pool(self, pool: ProcessPoolExecutor) -> None:
+        if self._handle is None or self._kernel32 is None:
+            return
+        procs = getattr(pool, "_processes", None)
+        if not isinstance(procs, dict):
+            return
+        for proc in list(procs.values()):
+            pid = getattr(proc, "pid", None)
+            if not isinstance(pid, int) or pid <= 0 or pid in self.assigned_pids:
+                continue
+            proc_h: int | None = None
+            try:
+                # PROCESS_SET_QUOTA (0x0100) | PROCESS_TERMINATE (0x0001)
+                proc_h = self._kernel32.OpenProcess(0x0101, False, pid)
+                if not proc_h:
+                    err = ctypes.get_last_error()
+                    if err != 87:  # ERROR_INVALID_PARAMETER (process already exited)
+                        warnings.warn(
+                            f"OpenProcess failed for worker PID {pid} (winerr={err}); "
+                            "worker is not protected by kill-on-job-close.",
+                            RuntimeWarning,
+                            stacklevel=2,
+                        )
+                    continue
+                ok = self._kernel32.AssignProcessToJobObject(self._handle, proc_h)
+                if not ok:
+                    err = ctypes.get_last_error()
+                    warnings.warn(
+                        f"AssignProcessToJobObject failed for worker PID {pid} (winerr={err}); "
+                        "worker is not protected by kill-on-job-close.",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+                    continue
+                self.assigned_pids.add(pid)
+            except OSError as exc:
+                warnings.warn(
+                    f"Job Object assignment error for worker PID {pid}: {exc}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            finally:
+                if proc_h:
+                    with contextlib.suppress(OSError):
+                        self._kernel32.CloseHandle(proc_h)
+
+    def close(self) -> None:
+        if self._handle is not None and self._kernel32 is not None:
+            with contextlib.suppress(OSError):
+                self._kernel32.CloseHandle(self._handle)
+            self._handle = None
+        self.assigned_pids.clear()
+
+
+def _init_worker_process() -> None:
+    """Configure child worker parent-death termination on Linux."""
+    if sys.platform.startswith("linux"):
+        try:
+            cdll = getattr(ctypes, "CDLL", None)
+            if cdll is not None:
+                libc = cdll(None)
+                prctl = getattr(libc, "prctl", None)
+                if prctl is not None:
+                    # PR_SET_PDEATHSIG = 1
+                    prctl(1, signal.SIGKILL)
+        except (OSError, AttributeError):
+            pass
+
+
+def _terminate_pool(pool: ProcessPoolExecutor) -> None:
+    """Terminate any running worker processes and shut down an executor without hanging."""
+    try:
+        procs = getattr(pool, "_processes", None)
+        if isinstance(procs, dict):
+            proc_list = list(procs.values())
+            for proc in proc_list:
+                with contextlib.suppress(OSError, ValueError):
+                    if proc.is_alive():
+                        proc.terminate()
+            for proc in proc_list:
+                with contextlib.suppress(OSError, ValueError):
+                    proc.join(timeout=1.0)
+                    if proc.is_alive():
+                        proc.kill()
+                        proc.join(timeout=1.0)
+    finally:
+        with contextlib.suppress(OSError, ValueError, RuntimeError):
+            pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _run_pool_phases(
+    phases: Sequence[Sequence[ScenarioSpec]],
+    *,
+    workers: int,
+    timeout_s: float | None,
+    shared_control_cache: dict[tuple[str, str, int], dict[str, str]],
+    worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None,
+    on_record: Callable[[BenchmarkRecord], None],
+) -> None:
+    """Execute ordered scenario phases using ProcessPoolExecutor with hard timeouts."""
+    non_empty_phases = [deque(p) for p in phases if p]
+    if not non_empty_phases:
+        return
+
+    pool: ProcessPoolExecutor | None = None
+    pool_workers = 0
+    pool_tainted = False
+    unwinding_error = False
+    win_job = _WinWorkerJob()
+
+    def _ensure_pool(remaining_count: int) -> ProcessPoolExecutor:
+        nonlocal pool, pool_workers, pool_tainted
+        if pool is not None and not pool_tainted:
+            return pool
+        if pool is not None:
+            _terminate_pool(pool)
+            pool = None
+        pool_workers = max(1, min(workers, remaining_count))
+        pool = ProcessPoolExecutor(
+            max_workers=pool_workers,
+            initializer=_init_worker_process,
+        )
+        pool_tainted = False
+        warmup_futs = [pool.submit(_worker_noop, worker_fn) for _ in range(pool_workers)]
+        for wf in warmup_futs:
+            wf.result(timeout=60.0)
+        win_job.assign_pool(pool)
+        return pool
+
+    try:
+        for phase_idx, queue in enumerate(non_empty_phases):
+            remaining_after = sum(len(q) for q in non_empty_phases[phase_idx:])
+            while queue:
+                active_pool = _ensure_pool(max(len(queue), remaining_after))
+                in_flight: dict[
+                    concurrent.futures.Future[dict[str, Any]], tuple[ScenarioSpec, float]
+                ] = {}
+                cache_snapshot = dict(shared_control_cache)
+
+                while queue and not pool_tainted and len(in_flight) < pool_workers:
+                    spec = queue.popleft()
+                    fut = active_pool.submit(
+                        _execute_scenario_worker,
+                        spec.model_dump(mode="json"),
+                        cache_snapshot,
+                        worker_fn,
+                    )
+                    in_flight[fut] = (spec, time.monotonic())
+                win_job.assign_pool(active_pool)
+
+                while in_flight:
+                    wait_timeout: float | None = None
+                    if timeout_s is not None:
+                        now = time.monotonic()
+                        remaining = [
+                            max(0.0, timeout_s - (now - start_t))
+                            for _, start_t in in_flight.values()
+                        ]
+                        wait_timeout = max(0.01, min(0.1, min(remaining)))
+
+                    done, _ = concurrent.futures.wait(
+                        list(in_flight.keys()),
+                        timeout=wait_timeout,
+                        return_when=concurrent.futures.FIRST_COMPLETED,
+                    )
+
+                    for fut in done:
+                        spec, started_at = in_flight.pop(fut)
+                        dt = time.monotonic() - started_at
+                        try:
+                            rec_payload = fut.result()
+                            rec = BenchmarkRecord.model_validate(rec_payload)
+                        except BrokenProcessPool as exc:
+                            pool_tainted = True
+                            rec = _make_error_record(
+                                spec,
+                                f"Worker process pool broken: {exc}",
+                                runtime_s=dt,
+                            )
+                        except Exception as exc:
+                            rec = _make_error_record(
+                                spec,
+                                f"{type(exc).__name__}: {exc}",
+                                runtime_s=dt,
+                            )
+                        on_record(rec)
+
+                    if timeout_s is not None and in_flight:
+                        now = time.monotonic()
+                        expired = [
+                            (fut, spec, started_at)
+                            for fut, (spec, started_at) in in_flight.items()
+                            if (now - started_at) >= timeout_s
+                        ]
+                        for fut, spec, started_at in expired:
+                            in_flight.pop(fut, None)
+                            fut.cancel()
+                            pool_tainted = True
+                            rec = _make_error_record(
+                                spec,
+                                f"Scenario timed out after {timeout_s:.1f}s",
+                                runtime_s=now - started_at,
+                            )
+                            on_record(rec)
+
+                    while queue and not pool_tainted and len(in_flight) < pool_workers:
+                        spec = queue.popleft()
+                        fut = active_pool.submit(
+                            _execute_scenario_worker,
+                            spec.model_dump(mode="json"),
+                            cache_snapshot,
+                            worker_fn,
+                        )
+                        in_flight[fut] = (spec, time.monotonic())
+                    if not pool_tainted:
+                        win_job.assign_pool(active_pool)
+
+                if pool_tainted and pool is not None:
+                    _terminate_pool(pool)
+                    pool = None
+    except BaseException:
+        unwinding_error = True
+        raise
+    finally:
+        if pool is not None:
+            if pool_tainted or unwinding_error:
+                _terminate_pool(pool)
+            else:
+                pool.shutdown(wait=True)
+        win_job.close()
+
+
+def execute_grid(
+    specs: Sequence[ScenarioSpec],
+    out_path: str | Path | None = None,
+    *,
+    workers: int = 1,
+    timeout_s: float | None = None,
+    resume: bool = True,
+    progress_callback: Callable[[int, int, BenchmarkRecord], None] | None = None,
+    worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None = None,
+) -> list[BenchmarkRecord]:
+    """Execute a sequence of benchmark scenarios with parallelism, timeouts, and JSONL resume.
+
+    Args:
+        specs: Ordered scenario specifications to run.
+        out_path: Optional JSONL output file for streaming persistence and resume.
+        workers: Number of worker processes (``1`` without timeout runs serially in-process).
+        timeout_s: Optional per-scenario wall-clock timeout in seconds; timed-out scenarios
+            are recorded with ``result.status == 'error'`` instead of crashing the batch.
+        resume: If ``True`` and ``out_path`` exists, skips already-completed scenario IDs,
+            recovers from truncated trailing lines, and deduplicates repeated IDs.
+        progress_callback: Optional callback invoked as ``(completed_total, grid_total, record)``
+            whenever a scenario finishes or errors.
+        worker_fn: Optional picklable top-level callable ``(ScenarioSpec) -> BenchmarkRecord``
+            for dependency injection in tests.
+
+    Returns:
+        Completed/error :class:`BenchmarkRecord` list ordered to match unique *specs*.
+    """
+    if workers < 1:
+        raise ValueError(f"workers must be >= 1, got {workers}")
+    if timeout_s is not None and timeout_s <= 0.0:
+        raise ValueError(f"timeout_s must be > 0 when provided, got {timeout_s}")
+
+    # Deduplicate input scenario specs by ID preserving first occurrence
+    unique_specs: list[ScenarioSpec] = []
+    seen_ids: set[str] = set()
+    for s in specs:
+        if s.id not in seen_ids:
+            seen_ids.add(s.id)
+            unique_specs.append(s)
+
+    records_by_id: dict[str, BenchmarkRecord] = {}
+    out_file = Path(out_path) if out_path is not None else None
+    if out_file is not None:
+        if resume and out_file.exists():
+            completed_records, _ = load_resumable_records(out_file)
+            rewrite_jsonl_atomic(completed_records, out_file)
+            for rec in completed_records:
+                if rec.spec.id in seen_ids:
+                    records_by_id[rec.spec.id] = rec
+        else:
+            rewrite_jsonl_atomic([], out_file)
+
+    shared_control_cache: dict[tuple[str, str, int], dict[str, str]] = {}
+    for rec in records_by_id.values():
+        if (
+            rec.spec.scenario_class == "clean_control"
+            and rec.result is not None
+            and rec.result.status == "completed"
+        ):
+            key = (rec.spec.dataset, _model_algo(rec.spec), rec.spec.seed)
+            shared_control_cache[key] = dict(rec.result.statuses)
+
+    pending_specs = [s for s in unique_specs if s.id not in records_by_id]
+    total_count = len(unique_specs)
+
+    def _on_record(rec: BenchmarkRecord) -> None:
+        records_by_id[rec.spec.id] = rec
+        if (
+            rec.spec.scenario_class == "clean_control"
+            and rec.result is not None
+            and rec.result.status == "completed"
+        ):
+            key = (rec.spec.dataset, _model_algo(rec.spec), rec.spec.seed)
+            shared_control_cache[key] = dict(rec.result.statuses)
+        if out_file is not None:
+            append_jsonl_record(rec, out_file)
+        if progress_callback is not None:
+            progress_callback(len(records_by_id), total_count, rec)
+
+    if pending_specs:
+        if workers == 1 and timeout_s is None:
+            for spec in pending_specs:
+                t0 = time.monotonic()
+                try:
+                    if worker_fn is not None:
+                        rec = worker_fn(spec)
+                    else:
+                        rec = execute_scenario(spec, control_cache=shared_control_cache)
+                except Exception as exc:
+                    rec = _make_error_record(
+                        spec,
+                        f"{type(exc).__name__}: {exc}",
+                        runtime_s=time.monotonic() - t0,
+                    )
+                _on_record(rec)
+        else:
+            pending_controls = [s for s in pending_specs if s.scenario_class == "clean_control"]
+            pending_others = [s for s in pending_specs if s.scenario_class != "clean_control"]
+
+            _run_pool_phases(
+                [pending_controls, pending_others],
+                workers=workers,
+                timeout_s=timeout_s,
+                shared_control_cache=shared_control_cache,
+                worker_fn=worker_fn,
+                on_record=_on_record,
+            )
+
+    return [records_by_id[s.id] for s in unique_specs if s.id in records_by_id]

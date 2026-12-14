@@ -138,3 +138,25 @@ def test_scenario_spec_expected_subtypes_default_and_explicit() -> None:
     }
     validated = ScenarioSpec.model_validate(legacy_payload)
     assert validated.expected_subtypes == {}
+
+
+def test_scenario_result_status_and_error_backwards_compatibility() -> None:
+    legacy_res = ScenarioResult.model_validate(
+        {
+            "scenario_id": "s_legacy",
+            "statuses": {"overfitting": "supported"},
+            "runtime_s": 0.4,
+        }
+    )
+    assert legacy_res.status == "completed"
+    assert legacy_res.error is None
+
+    err_res = ScenarioResult(
+        scenario_id="s_err",
+        status="error",
+        error="Scenario timed out after 5.0s",
+        runtime_s=5.01,
+    )
+    assert err_res.status == "error"
+    assert err_res.error == "Scenario timed out after 5.0s"
+    assert err_res.statuses == {}

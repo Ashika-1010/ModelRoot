@@ -47,7 +47,17 @@ Dataset specifications and assignment policy live in [`benchmark/configs/dataset
 
 # 4. Score results and inspect report
 .\.venv\Scripts\python.exe -m modelroot_bench score --in benchmark/results/dev_real_m22.jsonl --out benchmark/results/dev_real_m22_score.json --seed 42
+
+# 5. Execute M23 parallel resumable full grid (dev datasets only prior to M24 freeze)
+.\.venv\Scripts\python.exe -m modelroot_bench run --grid full --role dev --workers 4 --timeout 600 --out benchmark/results/full_dev.jsonl
+# Re-running the same command automatically resumes from completed scenario IDs in full_dev.jsonl
 ```
+
+### Expected Runtime Notes (M23 Full Grid)
+
+- `full.json` defines **864 scenarios** (`432 dev` + `432 heldout`, `24` variants × `3` algorithms × `3` seeds per dataset).
+- Pre-cached `clean_control` scenarios execute first so dependent scenarios reuse baseline clean statuses across workers; streaming JSONL flushes each scenario immediately and writes `<out>.manifest.json`.
+- Observed pre-correction mean on `default_credit` + `magic_gamma` (`decision_tree`) was `36.87s/scenario` serial; with `random_forest` and `logistic_regression` included, expect roughly `7–14` CPU-hours across all `864` scenarios (or ~`1.5–3.5` wall-clock hours with `--workers 4` on `dev` alone, ~`3.5–7` wall-clock hours for all `864` scenarios depending on CPU cores).
 
 ---
 
