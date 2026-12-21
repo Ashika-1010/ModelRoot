@@ -302,3 +302,9 @@ Versions correspond to milestones; semantic versioning begins at v1.0 (M36).
 - `benchmark/modelroot_bench/scenario.py`: Added additive backwards-compatible `status: Literal["completed", "error"] = "completed"` and `error: str | None = None` fields on `ScenarioResult`.
 - `benchmark/modelroot_bench/cli.py`: Extended `run` command with `--workers`, `--timeout`, `--no-resume`, `--manifest`, and `--role` alongside live progress logging and automatic manifest output (`<out>.manifest.json`).
 - Tests in `benchmark/tests/test_runner_parallel.py`, `test_grid.py`, `test_io.py`, and `test_contracts.py` verifying full-grid validity, manifest hash stability, per-scenario timeout error recording, kill-and-resume parity, partial/duplicate JSONL recovery, CLI parallel resume, and mini-grid serial vs parallel (`workers=4`) parity.
+
+## [Unreleased — M24] — 2026-12-14
+
+### Added
+
+- M24: Held-out protocol: dev-only coordinate-wise threshold tuning, freeze with code fingerprint, guarded once-per-seed-set held-out run, RESULTS report with cluster bootstrap intervals, and FP/FN lister.

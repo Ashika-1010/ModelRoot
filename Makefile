@@ -15,7 +15,7 @@
 #   test       — pytest excluding slow/docker/e2e markers
 #   test-slow  — pytest including slow tests (excludes docker and e2e)
 
-.PHONY: check lint type test test-slow bench bench-check
+.PHONY: check lint type test test-slow bench bench-mini bench-check
 
 # ---------------------------------------------------------------------------
 # check: full gate (mirrors what CI runs on every push)
@@ -52,6 +52,9 @@ test:
 # ---------------------------------------------------------------------------
 bench:
 	pytest -m "bench" benchmark/tests/
+
+bench-mini:
+	pytest -m "bench" benchmark/tests/test_mini_grid.py
 
 # ---------------------------------------------------------------------------
 # test-slow: all tests that are not docker/e2e (includes slow)

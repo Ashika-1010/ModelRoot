@@ -1,0 +1,69 @@
+{
+  "schema_version": "1.0",
+  "description": "M24 dev-only coordinate-wise threshold tuning configuration.",
+  "dev_seed_index": 0,
+  "dry_run_probe_count": 5,
+  "confirm_runtime_threshold_s": 300.0,
+  "max_strict_unadjusted_fpr": 0.05,
+  "seed_sets": {
+    "A": [100, 101, 102],
+    "B": [200, 201, 202],
+    "C": [300, 301, 302]
+  },
+  "stages": [
+    {
+      "name": "delta_min",
+      "param": "delta_min",
+      "alias": "delta_min",
+      "values": [0.01, 0.02, 0.03],
+      "hypotheses": [
+        "overfitting",
+        "imbalance",
+        "leakage:target_proxy",
+        "subgroup",
+        "shift"
+      ],
+      "scope": "intervention"
+    },
+    {
+      "name": "gap",
+      "param": "gap",
+      "alias": "gap",
+      "values": [0.08, 0.10, 0.12],
+      "hypotheses": ["overfitting"],
+      "scope": "trigger"
+    },
+    {
+      "name": "minority_share",
+      "param": "minority_share",
+      "alias": "minority_share",
+      "values": [0.15, 0.20, 0.25],
+      "hypotheses": ["imbalance"],
+      "scope": "trigger"
+    },
+    {
+      "name": "sf_auc",
+      "param": "sf_auc",
+      "alias": "sf_auc",
+      "values": [0.85, 0.90, 0.95],
+      "hypotheses": ["leakage:target_proxy"],
+      "scope": "trigger"
+    },
+    {
+      "name": "slice_gap",
+      "param": "slice_gap",
+      "alias": "slice_gap",
+      "values": [0.04, 0.05, 0.07],
+      "hypotheses": ["subgroup"],
+      "scope": "trigger"
+    },
+    {
+      "name": "domain_auc",
+      "param": "drift_auc_min",
+      "alias": "domain_auc",
+      "values": [0.55, 0.60, 0.65],
+      "hypotheses": ["shift"],
+      "scope": "trigger"
+    }
+  ]
+}
