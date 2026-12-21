@@ -10,6 +10,8 @@ import concurrent.futures
 import contextlib
 import copy
 import ctypes
+import math
+import multiprocessing as mp
 import os
 import signal
 import sys
@@ -21,6 +23,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from ctypes import wintypes
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -416,6 +419,17 @@ def execute_scenario(
 
 
 _WORKER_CONTROL_CACHE: dict[tuple[str, str, int], dict[str, str]] = {}
+_WORKER_START_QUEUE: Any = None
+
+
+@dataclass
+class _InFlightTask:
+    task_id: int
+    spec: ScenarioSpec
+    submitted_at: float
+    started_at: float | None = None
+    exec_elapsed_s: float | None = None
+    worker_pid: int | None = None
 
 
 def _worker_noop(_worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None = None) -> bool:
@@ -471,8 +485,14 @@ def _execute_scenario_worker(
     thresholds_payload: dict[str, Any] | None = None,
     analyses_dir_str: str | None = None,
     heldout_authorized: bool = False,
+    task_id: int | None = None,
 ) -> dict[str, Any]:
     """Top-level picklable worker entry point for ProcessPoolExecutor."""
+    exec_t0 = time.monotonic()
+    if task_id is not None and _WORKER_START_QUEUE is not None:
+        with contextlib.suppress(OSError, ValueError):
+            _WORKER_START_QUEUE.put(("start", task_id, os.getpid(), exec_t0))
+
     spec = ScenarioSpec.model_validate(spec_payload)
     if seed_control_cache:
         for k, v in seed_control_cache.items():
@@ -488,7 +508,12 @@ def _execute_scenario_worker(
             analyses_dir=analyses_dir_str,
             _heldout_authorized=heldout_authorized,
         )
-    return rec.model_dump(mode="json")
+    payload = rec.model_dump(mode="json")
+    exec_elapsed = time.monotonic() - exec_t0
+    if task_id is not None and _WORKER_START_QUEUE is not None:
+        with contextlib.suppress(OSError, ValueError):
+            _WORKER_START_QUEUE.put(("finish", task_id, exec_elapsed))
+    return payload
 
 
 class _IoCounters(ctypes.Structure):
@@ -652,6 +677,15 @@ class _WinWorkerJob:
                     with contextlib.suppress(OSError):
                         self._kernel32.CloseHandle(proc_h)
 
+    def untrack_pool(self, pool: ProcessPoolExecutor) -> None:
+        procs = getattr(pool, "_processes", None)
+        if not isinstance(procs, dict):
+            return
+        for proc in list(procs.values()):
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int):
+                self.assigned_pids.discard(pid)
+
     def close(self) -> None:
         if self._handle is not None and self._kernel32 is not None:
             with contextlib.suppress(OSError):
@@ -660,8 +694,10 @@ class _WinWorkerJob:
         self.assigned_pids.clear()
 
 
-def _init_worker_process() -> None:
-    """Configure child worker parent-death termination on Linux."""
+def _init_worker_process(start_queue: Any = None) -> None:
+    """Configure worker start-signal queue and child parent-death termination on Linux."""
+    global _WORKER_START_QUEUE
+    _WORKER_START_QUEUE = start_queue
     if sys.platform.startswith("linux"):
         try:
             cdll = getattr(ctypes, "CDLL", None)
@@ -696,6 +732,62 @@ def _terminate_pool(pool: ProcessPoolExecutor) -> None:
             pool.shutdown(wait=False, cancel_futures=True)
 
 
+def _close_start_queue(start_queue: Any) -> None:
+    if start_queue is not None:
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            start_queue.close()
+
+
+def _drain_start_queue(
+    start_queue: Any,
+    task_by_id: dict[int, _InFlightTask],
+) -> None:
+    """Drain non-blocking worker start/finish timestamps into in-flight task records."""
+    if start_queue is None:
+        return
+    while True:
+        try:
+            if start_queue.empty():
+                break
+            event = start_queue.get()
+        except (OSError, ValueError, EOFError):
+            break
+        if not isinstance(event, tuple) or len(event) < 3:
+            continue
+        kind, task_id = event[0], event[1]
+        if not isinstance(task_id, int) or isinstance(task_id, bool):
+            continue
+        task = task_by_id.get(task_id)
+        if task is None:
+            continue
+        if kind == "start":
+            if len(event) < 4:
+                continue
+            worker_pid, start_ts = event[2], event[3]
+            if (
+                not isinstance(worker_pid, int)
+                or isinstance(worker_pid, bool)
+                or worker_pid <= 0
+                or not isinstance(start_ts, int | float)
+                or isinstance(start_ts, bool)
+            ):
+                continue
+            start_ts_f = float(start_ts)
+            if not math.isfinite(start_ts_f) or start_ts_f < 0.0:
+                continue
+            if task.started_at is None:
+                task.started_at = start_ts_f
+                task.worker_pid = worker_pid
+        elif kind == "finish":
+            elapsed_val = event[2]
+            if not isinstance(elapsed_val, int | float) or isinstance(elapsed_val, bool):
+                continue
+            elapsed_f = float(elapsed_val)
+            if not math.isfinite(elapsed_f) or elapsed_f < 0.0:
+                continue
+            task.exec_elapsed_s = elapsed_f
+
+
 def _run_pool_phases(
     phases: Sequence[Sequence[ScenarioSpec]],
     *,
@@ -715,26 +807,46 @@ def _run_pool_phases(
 
     thresholds_payload = thresholds.model_dump(mode="json") if thresholds is not None else None
     analyses_dir_str = str(analyses_dir) if analyses_dir is not None else None
+    dispatch_grace_s = max(30.0, timeout_s * 4.0) if timeout_s is not None else None
 
     pool: ProcessPoolExecutor | None = None
+    start_queue: Any = None
     pool_workers = 0
     pool_tainted = False
+    taint_reason = "scenario timeout"
     unwinding_error = False
     win_job = _WinWorkerJob()
+    next_task_id = 0
+
+    def _dispose_pool(*, terminate: bool) -> None:
+        nonlocal pool, start_queue
+        if pool is not None:
+            win_job.untrack_pool(pool)
+            if terminate:
+                _terminate_pool(pool)
+            else:
+                pool.shutdown(wait=True)
+            pool = None
+        _close_start_queue(start_queue)
+        start_queue = None
 
     def _ensure_pool(remaining_count: int) -> ProcessPoolExecutor:
-        nonlocal pool, pool_workers, pool_tainted
+        nonlocal pool, start_queue, pool_workers, pool_tainted, taint_reason
         if pool is not None and not pool_tainted:
             return pool
         if pool is not None:
-            _terminate_pool(pool)
-            pool = None
+            _dispose_pool(terminate=True)
         pool_workers = max(1, min(workers, remaining_count))
+        mp_ctx = mp.get_context()
+        start_queue = mp_ctx.SimpleQueue()
         pool = ProcessPoolExecutor(
             max_workers=pool_workers,
+            mp_context=mp_ctx,
             initializer=_init_worker_process,
+            initargs=(start_queue,),
         )
         pool_tainted = False
+        taint_reason = "scenario timeout"
         warmup_futs = [pool.submit(_worker_noop, worker_fn) for _ in range(pool_workers)]
         for wf in warmup_futs:
             wf.result(timeout=60.0)
@@ -746,34 +858,60 @@ def _run_pool_phases(
             remaining_after = sum(len(q) for q in non_empty_phases[phase_idx:])
             while queue:
                 active_pool = _ensure_pool(max(len(queue), remaining_after))
-                in_flight: dict[
-                    concurrent.futures.Future[dict[str, Any]], tuple[ScenarioSpec, float]
-                ] = {}
+                in_flight: dict[concurrent.futures.Future[dict[str, Any]], _InFlightTask] = {}
+                task_by_id: dict[int, _InFlightTask] = {}
                 cache_snapshot = dict(shared_control_cache)
 
-                while queue and not pool_tainted and len(in_flight) < pool_workers:
-                    spec = queue.popleft()
-                    fut = active_pool.submit(
+                def _submit_next(
+                    _active_pool: ProcessPoolExecutor = active_pool,
+                    _queue: deque[ScenarioSpec] = queue,
+                    _cache_snapshot: dict[tuple[str, str, int], dict[str, str]] = cache_snapshot,
+                    _in_flight: dict[
+                        concurrent.futures.Future[dict[str, Any]], _InFlightTask
+                    ] = in_flight,
+                    _task_by_id: dict[int, _InFlightTask] = task_by_id,
+                ) -> None:
+                    nonlocal next_task_id
+                    spec = _queue.popleft()
+                    next_task_id += 1
+                    tid = next_task_id
+                    fut = _active_pool.submit(
                         _execute_scenario_worker,
                         spec.model_dump(mode="json"),
-                        cache_snapshot,
+                        _cache_snapshot,
                         worker_fn,
                         thresholds_payload,
                         analyses_dir_str,
                         heldout_authorized,
+                        tid,
                     )
-                    in_flight[fut] = (spec, time.monotonic())
+                    task = _InFlightTask(
+                        task_id=tid,
+                        spec=spec,
+                        submitted_at=time.monotonic(),
+                    )
+                    _in_flight[fut] = task
+                    _task_by_id[tid] = task
+
+                while queue and not pool_tainted and len(in_flight) < pool_workers:
+                    _submit_next()
                 win_job.assign_pool(active_pool)
 
                 while in_flight:
+                    now = time.monotonic()
+                    _drain_start_queue(start_queue, task_by_id)
+
                     wait_timeout: float | None = None
                     if timeout_s is not None:
-                        now = time.monotonic()
-                        remaining = [
-                            max(0.0, timeout_s - (now - start_t))
-                            for _, start_t in in_flight.values()
-                        ]
-                        wait_timeout = max(0.01, min(0.1, min(remaining)))
+                        assert dispatch_grace_s is not None
+                        remaining: list[float] = []
+                        for task in in_flight.values():
+                            if task.started_at is not None:
+                                remaining.append(max(0.0, timeout_s - (now - task.started_at)))
+                            else:
+                                rem_disp = max(0.0, dispatch_grace_s - (now - task.submitted_at))
+                                remaining.append(min(0.02, rem_disp))
+                        wait_timeout = max(0.005, min(0.05, min(remaining)))
 
                     done, _ = concurrent.futures.wait(
                         list(in_flight.keys()),
@@ -781,72 +919,116 @@ def _run_pool_phases(
                         return_when=concurrent.futures.FIRST_COMPLETED,
                     )
 
+                    now = time.monotonic()
+                    _drain_start_queue(start_queue, task_by_id)
+
+                    # 1. Check expired/over-budget tasks BEFORE accepting completed futures.
+                    expired_futs: list[concurrent.futures.Future[dict[str, Any]]] = []
+                    if timeout_s is not None:
+                        assert dispatch_grace_s is not None
+                        for fut, task in list(in_flight.items()):
+                            if task.started_at is not None:
+                                wall_expired = (now - task.started_at) >= timeout_s
+                            else:
+                                wall_expired = (now - task.submitted_at) >= dispatch_grace_s
+                            exec_expired = (
+                                fut in done
+                                and task.exec_elapsed_s is not None
+                                and task.exec_elapsed_s >= timeout_s
+                            )
+                            if wall_expired or exec_expired:
+                                expired_futs.append(fut)
+
+                    for fut in expired_futs:
+                        task = in_flight.pop(fut)
+                        task_by_id.pop(task.task_id, None)
+                        done.discard(fut)
+                        fut.cancel()
+                        pool_tainted = True
+                        taint_reason = "scenario timeout"
+                        elapsed = (
+                            (now - task.started_at)
+                            if task.started_at is not None
+                            else (now - task.submitted_at)
+                        )
+                        if task.exec_elapsed_s is not None:
+                            elapsed = max(elapsed, task.exec_elapsed_s)
+                        on_record(
+                            _make_error_record(
+                                task.spec,
+                                f"Scenario timed out after {timeout_s:.1f}s",
+                                runtime_s=elapsed,
+                            )
+                        )
+
+                    # 2. Process remaining non-expired completed futures.
                     for fut in done:
-                        spec, started_at = in_flight.pop(fut)
-                        dt = time.monotonic() - started_at
+                        if fut not in in_flight:
+                            continue
+                        task = in_flight.pop(fut)
+                        task_by_id.pop(task.task_id, None)
+                        if task.exec_elapsed_s is not None:
+                            dt = task.exec_elapsed_s
+                        elif task.started_at is not None:
+                            dt = now - task.started_at
+                        else:
+                            dt = now - task.submitted_at
                         try:
                             rec_payload = fut.result()
                             rec = BenchmarkRecord.model_validate(rec_payload)
                         except BrokenProcessPool as exc:
                             pool_tainted = True
+                            taint_reason = "worker pool failure"
                             rec = _make_error_record(
-                                spec,
+                                task.spec,
                                 f"Worker process pool broken: {exc}",
                                 runtime_s=dt,
                             )
                         except Exception as exc:
                             rec = _make_error_record(
-                                spec,
+                                task.spec,
                                 f"{type(exc).__name__}: {exc}",
                                 runtime_s=dt,
                             )
                         on_record(rec)
 
-                    if timeout_s is not None and in_flight:
-                        now = time.monotonic()
-                        expired = [
-                            (fut, spec, started_at)
-                            for fut, (spec, started_at) in in_flight.items()
-                            if (now - started_at) >= timeout_s
-                        ]
-                        for fut, spec, started_at in expired:
-                            in_flight.pop(fut, None)
-                            fut.cancel()
-                            pool_tainted = True
-                            rec = _make_error_record(
-                                spec,
-                                f"Scenario timed out after {timeout_s:.1f}s",
-                                runtime_s=now - started_at,
+                    # 3. Terminate tainted pool immediately without waiting for other tasks.
+                    if pool_tainted:
+                        aborted_tasks = list(in_flight.values())
+                        for rem_fut in list(in_flight.keys()):
+                            rem_fut.cancel()
+                        in_flight.clear()
+                        task_by_id.clear()
+                        _dispose_pool(terminate=True)
+                        abort_now = time.monotonic()
+                        for aborted in aborted_tasks:
+                            aborted_dt = (
+                                (abort_now - aborted.started_at)
+                                if aborted.started_at is not None
+                                else (abort_now - aborted.submitted_at)
                             )
-                            on_record(rec)
+                            on_record(
+                                _make_error_record(
+                                    aborted.spec,
+                                    f"Worker pool terminated during {taint_reason} cleanup",
+                                    runtime_s=aborted_dt,
+                                )
+                            )
+                        break
 
                     while queue and not pool_tainted and len(in_flight) < pool_workers:
-                        spec = queue.popleft()
-                        fut = active_pool.submit(
-                            _execute_scenario_worker,
-                            spec.model_dump(mode="json"),
-                            cache_snapshot,
-                            worker_fn,
-                            thresholds_payload,
-                            analyses_dir_str,
-                            heldout_authorized,
-                        )
-                        in_flight[fut] = (spec, time.monotonic())
+                        _submit_next()
                     if not pool_tainted:
                         win_job.assign_pool(active_pool)
 
                 if pool_tainted and pool is not None:
-                    _terminate_pool(pool)
-                    pool = None
+                    _dispose_pool(terminate=True)
     except BaseException:
         unwinding_error = True
         raise
     finally:
-        if pool is not None:
-            if pool_tainted or unwinding_error:
-                _terminate_pool(pool)
-            else:
-                pool.shutdown(wait=True)
+        if pool is not None or start_queue is not None:
+            _dispose_pool(terminate=(pool_tainted or unwinding_error))
         win_job.close()
 
 
