@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import ctypes
 import os
@@ -9,7 +10,9 @@ import pathlib
 import signal
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ProcessPoolExecutor
 from ctypes import wintypes
 from typing import Any, ClassVar
 
@@ -87,6 +90,32 @@ def _picklable_deterministic_worker(spec: ScenarioSpec) -> BenchmarkRecord:
             control_statuses={"overfitting": "not_triggered", "imbalance": "not_triggered"},
             effects={"overfitting": 0.04},
             ranking=["overfitting", "imbalance"],
+            status="completed",
+        ),
+    )
+
+
+def _picklable_timed_worker(spec: ScenarioSpec) -> BenchmarkRecord:
+    """Top-level worker whose execution sleep is driven by ``model_spec['params']['sleep_s']``."""
+    params = (
+        spec.model_spec.get("params", {})
+        if isinstance(spec.model_spec, dict)
+        else spec.model_spec.params
+    )
+    sleep_s = float(params.get("sleep_s", 0.02))
+    time.sleep(sleep_s)
+    return BenchmarkRecord(
+        spec=spec,
+        ground_truth=GroundTruth(injected=[], impact=0.05, no_effect=False),
+        result=ScenarioResult(
+            scenario_id=spec.id,
+            statuses={"overfitting": "supported"},
+            top1="overfitting",
+            runtime_s=sleep_s,
+            analysis_hash=f"timed_{spec.id}_{spec.seed}",
+            control_statuses={"overfitting": "not_triggered"},
+            effects={"overfitting": 0.05},
+            ranking=["overfitting"],
             status="completed",
         ),
     )
@@ -822,3 +851,366 @@ def test_cli_parallel_run_resume_and_manifest(tmp_path: pathlib.Path) -> None:
     assert m2.n_scenarios == 4
     assert m2.n_completed == 4
     assert m2.manifest_hash != m1.manifest_hash
+
+
+def _timed_spec(
+    sid: str,
+    sleep_s: float,
+    *,
+    scenario_class: str = "single_failure",
+    seed: int = 1,
+) -> ScenarioSpec:
+    return ScenarioSpec(
+        id=sid,
+        dataset="synthetic_easy",
+        model_spec={"algorithm": "decision_tree", "params": {"sleep_s": sleep_s}},
+        scenario_class=scenario_class,  # type: ignore[arg-type]
+        seed=seed,
+    )
+
+
+def test_multiple_simultaneous_timeouts_replacement_pool_and_worker_cleanup(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Simultaneous timeouts kill workers cleanly and resume queued specs in a replacement pool."""
+    specs = [
+        _timed_spec("cc_fast", 0.02, scenario_class="clean_control", seed=1),
+        _timed_spec("slow_sim_1", 60.0, seed=2),
+        _timed_spec("slow_sim_2", 60.0, seed=3),
+        _timed_spec("queued_after_1", 0.02, seed=4),
+        _timed_spec("queued_after_2", 0.02, seed=5),
+    ]
+    out_jsonl = tmp_path / "multi_timeout.jsonl"
+    seen_pids: set[int] = set()
+
+    def _track_pids(_done: int, _total: int, _rec: BenchmarkRecord) -> None:
+        seen_pids.update(_get_descendant_pids(os.getpid()))
+
+    t0 = time.monotonic()
+    records = execute_grid(
+        specs,
+        out_path=out_jsonl,
+        workers=2,
+        timeout_s=0.45,
+        progress_callback=_track_pids,
+        worker_fn=_picklable_timed_worker,
+    )
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 35.0
+    assert [r.spec.id for r in records] == [s.id for s in specs]
+    by_id = {r.spec.id: r for r in records}
+    assert by_id["cc_fast"].result is not None and by_id["cc_fast"].result.status == "completed"
+    assert (
+        by_id["queued_after_1"].result is not None
+        and by_id["queued_after_1"].result.status == "completed"
+    )
+    assert (
+        by_id["queued_after_2"].result is not None
+        and by_id["queued_after_2"].result.status == "completed"
+    )
+
+    for slow_id in ("slow_sim_1", "slow_sim_2"):
+        res = by_id[slow_id].result
+        assert res is not None and res.status == "error"
+        assert res.error is not None and "timed out" in res.error.lower()
+
+    persisted = read_benchmark_records(out_jsonl)
+    assert {r.spec.id for r in persisted} == {s.id for s in specs}
+    assert len(persisted) == len(specs)
+
+    # Wait briefly for OS cleanup and assert zero surviving workers
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and (
+        any(_pid_is_alive(p) for p in seen_pids) or _get_descendant_pids(os.getpid())
+    ):
+        time.sleep(0.05)
+    assert not any(_pid_is_alive(p) for p in seen_pids)
+    assert not _get_descendant_pids(os.getpid())
+
+
+def test_tainted_pool_terminates_immediately_and_records_in_flight_errors(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Expiring one slot terminates the tainted pool without waiting for sibling timeout."""
+    specs = [
+        _timed_spec("cc_fast", 0.02, scenario_class="clean_control", seed=1),
+        _timed_spec("slow_first", 60.0, seed=2),
+        _timed_spec("medium_setup", 0.90, seed=3),
+        _timed_spec("sibling_in_flight", 60.0, seed=4),
+        _timed_spec("queued_after", 0.02, seed=5),
+    ]
+    out_jsonl = tmp_path / "taint_immediate.jsonl"
+    seen_pids: set[int] = set()
+    event_times: dict[str, tuple[str, float]] = {}
+    t0 = time.monotonic()
+
+    def _on_prog(_done: int, _total: int, rec: BenchmarkRecord) -> None:
+        seen_pids.update(_get_descendant_pids(os.getpid()))
+        assert rec.result is not None
+        event_times[rec.spec.id] = (rec.result.status, time.monotonic() - t0)
+
+    records = execute_grid(
+        specs,
+        out_path=out_jsonl,
+        workers=2,
+        timeout_s=1.50,
+        progress_callback=_on_prog,
+        worker_fn=_picklable_timed_worker,
+    )
+
+    assert [r.spec.id for r in records] == [s.id for s in specs]
+    by_id = {r.spec.id: r for r in records}
+    assert by_id["cc_fast"].result is not None and by_id["cc_fast"].result.status == "completed"
+    assert (
+        by_id["medium_setup"].result is not None
+        and by_id["medium_setup"].result.status == "completed"
+    )
+    assert (
+        by_id["queued_after"].result is not None
+        and by_id["queued_after"].result.status == "completed"
+    )
+
+    slow_res = by_id["slow_first"].result
+    assert slow_res is not None and slow_res.status == "error"
+    assert slow_res.error is not None and "timed out" in slow_res.error.lower()
+
+    sib_res = by_id["sibling_in_flight"].result
+    assert sib_res is not None and sib_res.status == "error"
+    assert sib_res.error is not None and "terminated" in sib_res.error.lower()
+
+    # sibling_in_flight started around t_medium (~0.9s after Phase 2 began); it must be terminated
+    # when slow_first expires (~1.5s), NOT after waiting another full 1.5s until t_medium + 1.5s.
+    _, t_med = event_times["medium_setup"]
+    _, t_slow = event_times["slow_first"]
+    _, t_sib = event_times["sibling_in_flight"]
+    assert abs(t_sib - t_slow) < 1.2
+    assert t_sib < t_med + 1.15
+
+    persisted = read_benchmark_records(out_jsonl)
+    assert len(persisted) == len(specs)
+    assert not any(_pid_is_alive(p) for p in seen_pids)
+    assert not _get_descendant_pids(os.getpid())
+
+
+def test_future_completing_after_deadline_not_accepted(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A future that finishes after its timeout deadline must be recorded as an error."""
+    specs = [
+        _timed_spec("cc_fast", 0.02, scenario_class="clean_control", seed=1),
+        _timed_spec("late_completer", 0.35, seed=2),
+    ]
+    out_jsonl = tmp_path / "late_complete.jsonl"
+
+    real_wait = concurrent.futures.wait
+
+    def _wait_after_deadline(
+        fs: Any,
+        timeout: float | None = None,
+        return_when: str = concurrent.futures.FIRST_COMPLETED,
+    ) -> tuple[set[concurrent.futures.Future[Any]], set[concurrent.futures.Future[Any]]]:
+        # Wait long enough for late_completer (0.35s) to complete past timeout_s (0.20s)
+        # so it is already in ``done`` when wait() returns, testing post-deadline rejection.
+        if timeout is not None and timeout < 0.20:
+            time.sleep(0.45)
+        return real_wait(fs, timeout=timeout, return_when=return_when)
+
+    monkeypatch.setattr(concurrent.futures, "wait", _wait_after_deadline)
+
+    records = execute_grid(
+        specs,
+        out_path=out_jsonl,
+        workers=1,
+        timeout_s=0.20,
+        worker_fn=_picklable_timed_worker,
+    )
+
+    by_id = {r.spec.id: r for r in records}
+    late_res = by_id["late_completer"].result
+    assert late_res is not None
+    assert late_res.status == "error"
+    assert late_res.error is not None and "timed out" in late_res.error.lower()
+
+    persisted = {r.spec.id: r for r in read_benchmark_records(out_jsonl)}
+    assert persisted["late_completer"].result is not None
+    assert persisted["late_completer"].result.status == "error"
+
+
+def test_timeout_starts_at_worker_execution_not_submit(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dispatch delay after submit() must not burn timeout, while slow work fails."""
+    from modelroot_bench import runner as runner_mod
+
+    class _DelayedDispatchExecutor(ProcessPoolExecutor):
+        """ProcessPoolExecutor delaying worker dispatch after submit() returns proxy Future."""
+
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> concurrent.futures.Future[Any]:
+            if getattr(fn, "__name__", "") == "_worker_noop":
+                return super().submit(fn, *args, **kwargs)
+            proxy: concurrent.futures.Future[Any] = concurrent.futures.Future()
+
+            def _delayed() -> None:
+                time.sleep(0.50)
+                if proxy.cancelled():
+                    return
+                try:
+                    real_fut = super(_DelayedDispatchExecutor, self).submit(fn, *args, **kwargs)
+                except Exception as exc:
+                    proxy.set_exception(exc)
+                    return
+
+                def _forward(done_fut: concurrent.futures.Future[Any]) -> None:
+                    if proxy.done():
+                        return
+                    if done_fut.cancelled():
+                        proxy.cancel()
+                        return
+                    exc = done_fut.exception()
+                    if exc is not None:
+                        proxy.set_exception(exc)
+                    else:
+                        proxy.set_result(done_fut.result())
+
+                real_fut.add_done_callback(_forward)
+
+            threading.Thread(target=_delayed, daemon=True).start()
+            return proxy
+
+    monkeypatch.setattr(runner_mod, "ProcessPoolExecutor", _DelayedDispatchExecutor)
+
+    # 1. Dispatch takes 0.50s (> timeout_s=0.35s), but worker execution takes 0.05s (< 0.35s)
+    ok_specs = [
+        _timed_spec("cc_fast", 0.02, scenario_class="clean_control", seed=1),
+        _timed_spec("delayed_dispatch_fast", 0.05, seed=2),
+    ]
+    ok_records = execute_grid(
+        ok_specs,
+        out_path=tmp_path / "delayed_ok.jsonl",
+        workers=1,
+        timeout_s=0.35,
+        worker_fn=_picklable_timed_worker,
+    )
+    ok_by_id = {r.spec.id: r for r in ok_records}
+    assert (
+        ok_by_id["delayed_dispatch_fast"].result is not None
+        and ok_by_id["delayed_dispatch_fast"].result.status == "completed"
+    )
+
+    # 2. Worker execution itself takes 0.50s (>= timeout_s=0.35s) -> still times out reliably
+    slow_specs = [
+        _timed_spec("cc_fast_2", 0.02, scenario_class="clean_control", seed=3),
+        _timed_spec("delayed_dispatch_slow", 0.50, seed=4),
+    ]
+    slow_records = execute_grid(
+        slow_specs,
+        out_path=tmp_path / "delayed_slow.jsonl",
+        workers=1,
+        timeout_s=0.35,
+        worker_fn=_picklable_timed_worker,
+    )
+    slow_by_id = {r.spec.id: r for r in slow_records}
+    slow_res = slow_by_id["delayed_dispatch_slow"].result
+    assert slow_res is not None
+    assert slow_res.status == "error"
+    assert slow_res.error is not None and "timed out" in slow_res.error.lower()
+
+
+def test_drain_start_queue_uses_worker_timestamp_and_validates_payloads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_drain_start_queue stores worker-reported start timestamp and rejects malformed events."""
+    from modelroot_bench import runner as runner_mod
+    from modelroot_bench.runner import _drain_start_queue, _InFlightTask
+
+    class _MemQueue:
+        def __init__(self, items: list[Any]) -> None:
+            self._items = list(items)
+
+        def empty(self) -> bool:
+            return not self._items
+
+        def get(self) -> Any:
+            return self._items.pop(0)
+
+    spec1 = _timed_spec("t1", 0.02, seed=1)
+    spec2 = _timed_spec("t2", 0.02, seed=2)
+    task1 = _InFlightTask(task_id=1, spec=spec1, submitted_at=100.0)
+    task2 = _InFlightTask(task_id=2, spec=spec2, submitted_at=100.0)
+    task_by_id = {1: task1, 2: task2}
+
+    # Malformed events must be ignored safely without corrupting state
+    bad_queue = _MemQueue(
+        [
+            "not_a_tuple",
+            ("start", 1),
+            ("start", 1, 9999),  # missing worker timestamp
+            ("start", True, 9999, 101.0),  # bool task_id
+            ("start", 1, "bad_pid", 101.0),
+            ("start", 1, 0, 101.0),
+            ("start", 1, 4321, float("nan")),
+            ("start", 1, 4321, -5.0),
+            ("start", 1, 4321, True),
+            ("finish", 1, float("inf")),
+            ("finish", 1, -1.0),
+            ("finish", 1, True),
+            ("unknown", 1, 4321, 101.0),
+        ]
+    )
+    _drain_start_queue(bad_queue, task_by_id)
+    assert task1.started_at is None
+    assert task1.worker_pid is None
+    assert task1.exec_elapsed_s is None
+
+    # Valid worker-reported timestamps must be stored verbatim (not parent receipt clock)
+    monkeypatch.setattr(time, "monotonic", lambda: 9999.0)
+    good_queue = _MemQueue(
+        [
+            ("start", 1, 4321, 105.25),
+            ("start", 1, 4321, 109.99),  # duplicate start preserves first start timestamp
+            ("finish", 1, 0.375),
+            ("start", 2, 4322, 106.5),
+        ]
+    )
+    _drain_start_queue(good_queue, task_by_id)
+    assert task1.started_at == pytest.approx(105.25)
+    assert task1.worker_pid == 4321
+    assert task1.exec_elapsed_s == pytest.approx(0.375)
+    assert task2.started_at == pytest.approx(106.5)
+    assert task2.worker_pid == 4322
+
+    # End-to-end check with real ProcessPoolExecutor: parent stalls 0.25s before draining
+    # start_queue; stored started_at must still match the earlier worker start time, not receipt_t.
+    monkeypatch.undo()
+    captured: dict[str, Any] = {}
+    real_drain = runner_mod._drain_start_queue
+
+    def _delayed_drain(q: Any, tmap: dict[int, _InFlightTask]) -> None:
+        if 2 in tmap and "started_at" not in captured:
+            time.sleep(0.25)
+            receipt_t = time.monotonic()
+            real_drain(q, tmap)
+            task_ref = tmap.get(2)
+            if task_ref is not None and task_ref.started_at is not None:
+                captured["started_at"] = task_ref.started_at
+                captured["receipt_t"] = receipt_t
+                captured["worker_pid"] = task_ref.worker_pid
+        else:
+            real_drain(q, tmap)
+
+    monkeypatch.setattr(runner_mod, "_drain_start_queue", _delayed_drain)
+    recs = execute_grid(
+        [
+            _timed_spec("cc_fast", 0.02, scenario_class="clean_control", seed=10),
+            _timed_spec("worker_ts_check", 0.02, seed=11),
+        ],
+        workers=1,
+        timeout_s=5.0,
+        worker_fn=_picklable_timed_worker,
+    )
+    assert [r.result.status for r in recs if r.result] == ["completed", "completed"]
+    assert captured["worker_pid"] is not None and captured["worker_pid"] > 0
+    assert captured["started_at"] <= captured["receipt_t"] - 0.15
