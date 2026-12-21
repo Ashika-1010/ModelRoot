@@ -10,6 +10,7 @@ import concurrent.futures
 import contextlib
 import copy
 import ctypes
+import os
 import signal
 import sys
 import tempfile
@@ -24,10 +25,13 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pandas as pd
+from modelroot.config.thresholds import Thresholds
 from modelroot.engine.pipeline import diagnose
+from modelroot.hypotheses.base import Hypothesis
 from modelroot.schemas.config import AnalysisConfig, SplitMode
 
 from modelroot_bench.datasets.registry import get_dataset
+from modelroot_bench.guard import HeldoutGuardError
 from modelroot_bench.inject import get_injector
 from modelroot_bench.inject.base import InjectedScenario
 from modelroot_bench.inject.compose import _merge_expected_subtypes
@@ -134,6 +138,43 @@ def _with_categorical_metadata(
     return merged
 
 
+_HELDOUT_DATASET_NAMES: frozenset[str] = frozenset({"adult_income", "covertype_1v2"})
+
+
+def _assert_heldout_allowed(spec: ScenarioSpec, heldout_authorized: bool) -> None:
+    is_heldout = spec.role == "heldout" or spec.dataset in _HELDOUT_DATASET_NAMES
+    if is_heldout and not heldout_authorized:
+        raise HeldoutGuardError(
+            f"Refusing unguarded held-out execution for scenario {spec.id!r} "
+            f"(dataset={spec.dataset!r}, role={spec.role!r}). "
+            "Use guarded `run --grid heldout --frozen FILE --confirm-final`."
+        )
+
+
+def _save_analysis_result(analysis: Any, out_path: Path) -> None:
+    if not hasattr(analysis, "model_dump_json"):
+        return
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=out_path.parent,
+            prefix=f".{out_path.name}.tmp.",
+            suffix=".json",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            f.write(analysis.model_dump_json(indent=2) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, out_path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
 def _run_diagnose_pipeline(
     df: Any,
     target: str,
@@ -143,6 +184,9 @@ def _run_diagnose_pipeline(
     budget_s: int = 120,
     current_df: pd.DataFrame | None = None,
     metadata: dict[str, Any] | None = None,
+    *,
+    thresholds: Thresholds | None = None,
+    hypotheses: list[type[Hypothesis]] | None = None,
 ) -> Any:
     """Helper to run the actual ModelRoot diagnose pipeline on a DataFrame."""
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -172,12 +216,17 @@ def _run_diagnose_pipeline(
             metadata=metadata or {},
         )
 
-        return diagnose(config)
+        return diagnose(config, hypotheses=hypotheses, thresholds=thresholds)
 
 
 def execute_scenario(
     spec: ScenarioSpec,
     control_cache: dict[tuple[str, str, int], dict[str, str]] | None = None,
+    *,
+    thresholds: Thresholds | None = None,
+    hypotheses: list[type[Hypothesis]] | None = None,
+    analyses_dir: str | Path | None = None,
+    _heldout_authorized: bool = False,
 ) -> BenchmarkRecord:
     """Execute a scenario end-to-end through the ModelRoot diagnosis pipeline.
 
@@ -187,10 +236,16 @@ def execute_scenario(
     Args:
         spec: Scenario specification.
         control_cache: Optional cache mapping (dataset, model_algo, seed) to clean-control statuses.
+        thresholds: Optional frozen or candidate :class:`Thresholds` override.
+        hypotheses: Optional explicit hypothesis classes passed to ``diagnose()``.
+        analyses_dir: Optional directory where full ``AnalysisResult`` JSON files are saved.
+        _heldout_authorized: Internal flag set only by the M24 held-out guard.
 
     Returns:
         Completed :class:`BenchmarkRecord`.
     """
+    _assert_heldout_allowed(spec, _heldout_authorized)
+
     if control_cache is None:
         control_cache = {}
 
@@ -272,6 +327,12 @@ def execute_scenario(
     algo = str(model_spec.get("algorithm", "random_forest"))
     cache_key = (spec.dataset, algo, spec.seed)
 
+    diagnose_kw: dict[str, Any] = {}
+    if thresholds is not None:
+        diagnose_kw["thresholds"] = thresholds
+    if hypotheses is not None:
+        diagnose_kw["hypotheses"] = hypotheses
+
     if spec.scenario_class == "clean_control":
         # The scenario itself is a clean control
         t0 = time.monotonic()
@@ -283,8 +344,11 @@ def execute_scenario(
             seed=spec.seed,
             current_df=injected_scen.current_df,
             metadata=diagnose_metadata,
+            **diagnose_kw,
         )
         runtime = time.monotonic() - t0
+        if analyses_dir is not None:
+            _save_analysis_result(analysis, Path(analyses_dir) / f"{spec.id}.json")
         res = run_scenario(spec, lambda _: analysis).model_copy(update={"runtime_s": runtime})
         control_cache[cache_key] = dict(res.statuses)
         res = res.model_copy(update={"control_statuses": dict(res.statuses)})
@@ -316,6 +380,7 @@ def execute_scenario(
             model_spec=clean_scen.model_spec,
             seed=spec.seed,
             metadata=clean_metadata or None,
+            **diagnose_kw,
         )
         dummy_spec = spec.model_copy(
             update={"id": f"ctrl_{spec.id}", "scenario_class": "clean_control"}
@@ -334,8 +399,11 @@ def execute_scenario(
         seed=spec.seed,
         current_df=injected_scen.current_df,
         metadata=diagnose_metadata,
+        **diagnose_kw,
     )
     runtime = time.monotonic() - t0
+    if analyses_dir is not None:
+        _save_analysis_result(analysis, Path(analyses_dir) / f"{spec.id}.json")
     res = run_scenario(spec, lambda _: analysis).model_copy(
         update={"runtime_s": runtime, "control_statuses": control_statuses}
     )
@@ -400,6 +468,9 @@ def _execute_scenario_worker(
     spec_payload: dict[str, Any],
     seed_control_cache: dict[tuple[str, str, int], dict[str, str]] | None = None,
     worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None = None,
+    thresholds_payload: dict[str, Any] | None = None,
+    analyses_dir_str: str | None = None,
+    heldout_authorized: bool = False,
 ) -> dict[str, Any]:
     """Top-level picklable worker entry point for ProcessPoolExecutor."""
     spec = ScenarioSpec.model_validate(spec_payload)
@@ -409,7 +480,14 @@ def _execute_scenario_worker(
     if worker_fn is not None:
         rec = worker_fn(spec)
     else:
-        rec = execute_scenario(spec, control_cache=_WORKER_CONTROL_CACHE)
+        thresholds = Thresholds.model_validate(thresholds_payload) if thresholds_payload else None
+        rec = execute_scenario(
+            spec,
+            control_cache=_WORKER_CONTROL_CACHE,
+            thresholds=thresholds,
+            analyses_dir=analyses_dir_str,
+            _heldout_authorized=heldout_authorized,
+        )
     return rec.model_dump(mode="json")
 
 
@@ -529,7 +607,7 @@ class _WinWorkerJob:
         return self._handle is not None and self._kernel32 is not None
 
     def assign_pool(self, pool: ProcessPoolExecutor) -> None:
-        if self._handle is None or self._kernel32 is None:
+        if sys.platform != "win32" or self._handle is None or self._kernel32 is None:
             return
         procs = getattr(pool, "_processes", None)
         if not isinstance(procs, dict):
@@ -626,11 +704,17 @@ def _run_pool_phases(
     shared_control_cache: dict[tuple[str, str, int], dict[str, str]],
     worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None,
     on_record: Callable[[BenchmarkRecord], None],
+    thresholds: Thresholds | None = None,
+    analyses_dir: str | Path | None = None,
+    heldout_authorized: bool = False,
 ) -> None:
     """Execute ordered scenario phases using ProcessPoolExecutor with hard timeouts."""
     non_empty_phases = [deque(p) for p in phases if p]
     if not non_empty_phases:
         return
+
+    thresholds_payload = thresholds.model_dump(mode="json") if thresholds is not None else None
+    analyses_dir_str = str(analyses_dir) if analyses_dir is not None else None
 
     pool: ProcessPoolExecutor | None = None
     pool_workers = 0
@@ -674,6 +758,9 @@ def _run_pool_phases(
                         spec.model_dump(mode="json"),
                         cache_snapshot,
                         worker_fn,
+                        thresholds_payload,
+                        analyses_dir_str,
+                        heldout_authorized,
                     )
                     in_flight[fut] = (spec, time.monotonic())
                 win_job.assign_pool(active_pool)
@@ -740,6 +827,9 @@ def _run_pool_phases(
                             spec.model_dump(mode="json"),
                             cache_snapshot,
                             worker_fn,
+                            thresholds_payload,
+                            analyses_dir_str,
+                            heldout_authorized,
                         )
                         in_flight[fut] = (spec, time.monotonic())
                     if not pool_tainted:
@@ -769,6 +859,9 @@ def execute_grid(
     resume: bool = True,
     progress_callback: Callable[[int, int, BenchmarkRecord], None] | None = None,
     worker_fn: Callable[[ScenarioSpec], BenchmarkRecord] | None = None,
+    thresholds: Thresholds | None = None,
+    analyses_dir: str | Path | None = None,
+    _heldout_authorized: bool = False,
 ) -> list[BenchmarkRecord]:
     """Execute a sequence of benchmark scenarios with parallelism, timeouts, and JSONL resume.
 
@@ -784,6 +877,9 @@ def execute_grid(
             whenever a scenario finishes or errors.
         worker_fn: Optional picklable top-level callable ``(ScenarioSpec) -> BenchmarkRecord``
             for dependency injection in tests.
+        thresholds: Optional frozen or candidate :class:`Thresholds` override.
+        analyses_dir: Optional directory for persisting ``AnalysisResult`` JSON artifacts.
+        _heldout_authorized: Internal flag set only by the M24 held-out guard.
 
     Returns:
         Completed/error :class:`BenchmarkRecord` list ordered to match unique *specs*.
@@ -792,6 +888,10 @@ def execute_grid(
         raise ValueError(f"workers must be >= 1, got {workers}")
     if timeout_s is not None and timeout_s <= 0.0:
         raise ValueError(f"timeout_s must be > 0 when provided, got {timeout_s}")
+
+    # Enforce M24 held-out guard before creating outputs or running any scenario
+    for s in specs:
+        _assert_heldout_allowed(s, _heldout_authorized)
 
     # Deduplicate input scenario specs by ID preserving first occurrence
     unique_specs: list[ScenarioSpec] = []
@@ -848,7 +948,13 @@ def execute_grid(
                     if worker_fn is not None:
                         rec = worker_fn(spec)
                     else:
-                        rec = execute_scenario(spec, control_cache=shared_control_cache)
+                        rec = execute_scenario(
+                            spec,
+                            control_cache=shared_control_cache,
+                            thresholds=thresholds,
+                            analyses_dir=analyses_dir,
+                            _heldout_authorized=_heldout_authorized,
+                        )
                 except Exception as exc:
                     rec = _make_error_record(
                         spec,
@@ -867,6 +973,9 @@ def execute_grid(
                 shared_control_cache=shared_control_cache,
                 worker_fn=worker_fn,
                 on_record=_on_record,
+                thresholds=thresholds,
+                analyses_dir=analyses_dir,
+                heldout_authorized=_heldout_authorized,
             )
 
     return [records_by_id[s.id] for s in unique_specs if s.id in records_by_id]

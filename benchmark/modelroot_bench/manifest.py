@@ -52,6 +52,10 @@ class BenchmarkManifest(BaseModel):
     results_sha256: str | None = None
     git_commit: str | None = None
     manifest_hash: str = ""
+    freeze_version: str | None = None
+    frozen_hash: str | None = None
+    seed_set: str | None = None
+    run_id: str | None = None
 
 
 def _canonical_sha256(payload: Any) -> str:
@@ -173,6 +177,11 @@ def build_manifest(
     timeout_s: float | None = None,
     datasets_config_path: Path | None = None,
     include_git_commit: bool = True,
+    thresholds: Thresholds | None = None,
+    freeze_version: str | None = None,
+    frozen_hash: str | None = None,
+    seed_set: str | None = None,
+    run_id: str | None = None,
 ) -> BenchmarkManifest:
     """Build a deterministic :class:`BenchmarkManifest` with a populated ``manifest_hash``.
 
@@ -203,10 +212,14 @@ def build_manifest(
         timeout_s=timeout_s,
         versions=collect_versions(),
         grid_sha256=compute_grid_sha256(specs),
-        thresholds_sha256=compute_thresholds_sha256(),
+        thresholds_sha256=compute_thresholds_sha256(thresholds),
         assignment_sha256=_read_assignment_sha256(datasets_config_path),
         results_sha256=compute_results_sha256(rec_list) if records is not None else None,
         git_commit=_get_git_commit() if include_git_commit else None,
+        freeze_version=freeze_version,
+        frozen_hash=frozen_hash,
+        seed_set=seed_set,
+        run_id=run_id,
     )
     return manifest.model_copy(update={"manifest_hash": compute_manifest_hash(manifest)})
 

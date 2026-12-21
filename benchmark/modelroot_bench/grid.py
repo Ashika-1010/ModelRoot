@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -119,9 +120,73 @@ def load_grid_config(config_path_or_name: str | Path) -> dict[str, Any]:
             local_cand = Path("benchmark") / "configs" / f"{config_path_or_name}.json"
             if local_cand.is_file():
                 path = local_cand
+            elif str(config_path_or_name) == "heldout":
+                full_cfg = load_grid_config("full")
+                return {
+                    "name": "heldout",
+                    "description": (
+                        "Held-out evaluation slice derived from full.json "
+                        "(adult_income, covertype_1v2)."
+                    ),
+                    "scenarios": [
+                        copy.deepcopy(entry)
+                        for entry in full_cfg.get("scenarios", [])
+                        if entry.get("role") == "heldout"
+                    ],
+                }
             else:
                 raise FileNotFoundError(f"Grid configuration not found: {config_path_or_name}")
 
     with path.open("r", encoding="utf-8") as f:
         data: dict[str, Any] = json.load(f)
         return data
+
+
+def remap_specs_seed_set(
+    specs: Sequence[ScenarioSpec],
+    target_seeds: Sequence[int],
+) -> list[ScenarioSpec]:
+    """Deterministically map scenario seeds onto *target_seeds* unless already matched."""
+    if not specs:
+        return []
+    target_tuple = tuple(int(s) for s in target_seeds)
+    if not target_tuple:
+        raise ValueError("target_seeds must not be empty.")
+    existing_seeds = sorted({s.seed for s in specs})
+    if set(existing_seeds).issubset(set(target_tuple)):
+        return [s.model_copy(deep=True) for s in specs]
+    if len(existing_seeds) > len(target_tuple):
+        raise ValueError(
+            f"Grid has {len(existing_seeds)} distinct seeds {existing_seeds}, "
+            f"exceeding target seed set size {len(target_tuple)}."
+        )
+    seed_map = dict(zip(existing_seeds, target_tuple, strict=False))
+    remapped: list[ScenarioSpec] = []
+    for spec in specs:
+        new_seed = seed_map[spec.seed]
+        algo = (
+            str(spec.model_spec.get("algorithm", "random_forest"))
+            if isinstance(spec.model_spec, dict)
+            else spec.model_spec.algorithm.value
+        )
+        default_old_id = _scenario_id(
+            dataset=spec.dataset,
+            model=algo,
+            scenario_class=spec.scenario_class,
+            injections=spec.injections,
+            seed=spec.seed,
+        )
+        if spec.id == default_old_id:
+            new_id = _scenario_id(
+                dataset=spec.dataset,
+                model=algo,
+                scenario_class=spec.scenario_class,
+                injections=spec.injections,
+                seed=new_seed,
+            )
+        elif spec.id.endswith(f"_s{spec.seed}"):
+            new_id = f"{spec.id[: -len(f'_s{spec.seed}')]}_s{new_seed}"
+        else:
+            new_id = f"{spec.id}_s{new_seed}"
+        remapped.append(spec.model_copy(update={"seed": new_seed, "id": new_id}, deep=True))
+    return remapped
