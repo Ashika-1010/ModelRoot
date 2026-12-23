@@ -308,3 +308,33 @@ Versions correspond to milestones; semantic versioning begins at v1.0 (M36).
 ### Added
 
 - M24: Held-out protocol: dev-only coordinate-wise threshold tuning, freeze with code fingerprint, guarded once-per-seed-set held-out run, RESULTS report with cluster bootstrap intervals, and FP/FN lister.
+
+## [Unreleased — M26] — 2026-12-21
+
+### Added
+
+- `core/src/modelroot/explain/`: deterministic Jinja2 `TemplateExplainer`, hypothesis/status templates (`explain/templates/*.j2`), 6 cited Markdown knowledge cards (`explain/knowledge/*.md`), and evidence numeric-faithfulness validator (`check_numeric_faithfulness`).
+- `core/src/modelroot/report/`: autoescaped offline HTML (`html.py` + `templates/report.html.j2`), Markdown (`md.py`), and JSON (`json.py`) report renderers following `Assessment → Hypotheses → Experiments → Evidence → Verdict` ordering.
+- `core/src/modelroot/engine/pipeline.py`: attaches template explanations during `diagnose()` when `config.explain` is enabled, preserving verdicts, ranking, and `reproducibility_hash`.
+- `core/src/modelroot/cli/main.py`: added `modelroot report RESULT.json --format html|md|json --out F`.
+- Runtime dependency `jinja2>=3.1,<4.0` added to `core/pyproject.toml`.
+
+## [Unreleased — M27] — 2026-12-22
+
+### Added
+
+- `backend/pyproject.toml` & `backend/alembic/*`: New `modelroot-backend` package (`sqlalchemy>=2.0`, `alembic>=1.13`) with SQLite WAL + `foreign_keys=ON` + `busy_timeout=5000` engine setup and initial Alembic migration (`0001_initial_schema`) creating `datasets`, `analyses`, `hypotheses`, `experiments`, `experiment_results`, `evidence`, and `reports`.
+- `backend/app/db/models.py` & `backend/app/services/result_mapper.py`: Keeps `analyses.result_json` as the single authoritative `AnalysisResult` representation while atomically syncing derived typed child-table indexes (`hypotheses`, `experiments`, `experiment_results`, `evidence`) in the same database transaction and caching on-demand M26 reports in `reports`.
+- `backend/app/services/storage.py` & `backend/app/services/job_service.py`: Hardened dataset file storage using server-generated UUID filenames, path-traversal guards, atomic temp-file writes, and SHA-256 checksums, plus SQLite compare-and-set `claim_next()` job claiming and startup stale-job recovery (`WORKER_RESTARTED`).
+- `core/src/modelroot/engine/run_job.py` & `backend/app/worker.py`: Isolated subprocess runner (`python -m modelroot.engine.run_job`) with progress/error sidecars, POSIX `RLIMIT_AS`/`RLIMIT_CPU` enforcement (explicit `memory_limit_not_enforced_on_this_platform` recording on Windows), `MODELROOT_ALLOW_TEST_HOOKS=1`-gated `--test-hook`, and parent hard wall-clock timeouts (`MODELROOT_JOB_TIMEOUT_S`) with cross-platform process-tree termination.
+- `backend/tests/`: Integration and security tests covering migrations, WAL/FK pragmas, `AnalysisResult` round-trip and child rollback, on-demand report rendering, path-traversal rejection, multi-threaded claim atomicity, subprocess E2E execution, hook gating, hard timeout termination, memory limit handling, and stale-job recovery.
+
+## [Unreleased — M28] — 2026-12-23
+
+### Added
+
+- `backend/pyproject.toml`: Added `fastapi>=0.115,<1.0`, `uvicorn>=0.30,<1.0`, and `python-multipart>=0.0.12,<1.0` runtime dependencies plus `httpx>=0.27,<1.0` dev dependency.
+- `backend/app/security/{upload_checks,rate_limit}.py`: Streaming CSV upload validation (`.csv` extension, media type, `\x80` pickle / `PK` zip sniffing, NUL byte and incremental UTF-8/UTF-8-BOM checks, byte cap enforced while streaming) and thread-safe in-memory per-IP token-bucket rate limiting.
+- `backend/app/{main,schemas,deps}.py` & `backend/app/api/{health,meta,datasets,analyses}.py`: Thin FastAPI wrapper reusing M27 services and core contracts with `/health` at root, all resource/meta endpoints under `/api/v1`, uniform `{error:{code,message,details?}}` responses, server-side `dataset_id` path resolution, max-2 active job cap (`queued + running`), active-delete `409` guards, raw HTML/MD/JSON reports, template explanation reuse/generation (`llm` → `422 LLM_NOT_ENABLED`), `MODELROOT_BENCHMARK_RESULTS_PATH` fallback (never serving thresholds), and opt-in CORS (`MODELROOT_CORS_ORIGINS`).
+- `backend/scripts/export_openapi.py` & `docs/openapi.json`: Deterministic OpenAPI JSON snapshot exporter and committed snapshot.
+- `backend/tests/{test_security_primitives,test_api,test_api_security,test_api_e2e_golden}.py`: Unit, integration, security, concurrency, route-table, OpenAPI snapshot, and Golden Demo HTTP end-to-end tests.

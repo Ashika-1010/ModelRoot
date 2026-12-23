@@ -22,10 +22,14 @@ from modelroot.evidence.rules import (
     RULE_LK_B_D1,
     decide_intervention_effect,
     evidence_strength,
-    make_evidence_id,
     severity,
 )
-from modelroot.hypotheses.base import Applicability, Hypothesis, HypothesisContext
+from modelroot.hypotheses.base import (
+    Applicability,
+    Hypothesis,
+    HypothesisContext,
+    record_ctx_evidence,
+)
 from modelroot.models.registry import get_model
 from modelroot.schemas.common import HypothesisType, SplitMode, Status
 from modelroot.schemas.hypothesis import Decision, EffectResult, HypothesisResult, TriggerResult
@@ -296,11 +300,22 @@ class LeakageDuplicateHypothesis(Hypothesis):
         )
 
         dup_frac = float(trigger.values.get("dup_fraction", 0.0) or 0.0)
+        n_ho = len(ho_true)
         ev_ids = [
-            make_evidence_id("dup_fraction", dup_frac, "hash_overlap", None),
-            make_evidence_id("full_score", float(boot.metric_b), "metric", None),
-            make_evidence_id("deduplicated_score", float(boot.metric_a), "metric", None),
-            make_evidence_id("inflation", float(boot.delta), "paired_subset_bootstrap", None),
+            record_ctx_evidence(ctx, "dup_fraction", dup_frac, "hash_overlap", n=n_ho),
+            record_ctx_evidence(ctx, "full_score", float(boot.metric_b), "metric", n=n_ho),
+            record_ctx_evidence(
+                ctx, "deduplicated_score", float(boot.metric_a), "metric", n=n_non_dup
+            ),
+            record_ctx_evidence(
+                ctx,
+                "inflation",
+                float(boot.delta),
+                "paired_subset_bootstrap",
+                ci_low=float(boot.ci_low),
+                ci_high=float(boot.ci_high),
+                n=n_ho,
+            ),
         ]
 
         decision = Decision(
@@ -617,13 +632,22 @@ class LeakageIdentifierHypothesis(Hypothesis):
         )
 
         # Diagnostic evidence
+        n_ho = len(y_ho)
         ev_ids = [
-            make_evidence_id(f"importance_share_{driver}", driver_share, "permutation", None),
+            record_ctx_evidence(
+                ctx, f"importance_share_{driver}", driver_share, "permutation", n=n_ho
+            ),
         ]
         if ablation_boot is not None:
             ev_ids.append(
-                make_evidence_id(
-                    "ablation_dependence", ablation_boot.delta, "paired_bootstrap", None
+                record_ctx_evidence(
+                    ctx,
+                    "ablation_dependence",
+                    ablation_boot.delta,
+                    "paired_bootstrap",
+                    ci_low=float(ablation_boot.ci_low),
+                    ci_high=float(ablation_boot.ci_high),
+                    n=n_ho,
                 )
             )
 
@@ -1223,12 +1247,27 @@ class LeakageTargetProxyHypothesis(Hypothesis):
             n=len(y_ho),
         )
 
+        n_ho = len(y_ho)
         ev_ids = [
-            make_evidence_id("ablation_dependence", float(boot.delta), "paired_bootstrap", None),
+            record_ctx_evidence(
+                ctx,
+                "ablation_dependence",
+                float(boot.delta),
+                "paired_bootstrap",
+                ci_low=float(boot.ci_low),
+                ci_high=float(boot.ci_high),
+                n=n_ho,
+            ),
         ]
         for s in suspects:
             ev_ids.append(
-                make_evidence_id(f"importance_share_{s}", shares.get(s, 0.0), "permutation", None)
+                record_ctx_evidence(
+                    ctx,
+                    f"importance_share_{s}",
+                    shares.get(s, 0.0),
+                    "permutation",
+                    n=n_ho,
+                )
             )
 
         decision = Decision(

@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ModelRoot Analysis Report — {{ result.analysis_id }}</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #1f2937;
+      background: #f8fafc;
+      margin: 0;
+      padding: 2rem;
+      line-height: 1.5;
+    }
+    main {
+      max-width: 1080px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 2rem;
+    }
+    h1, h2, h3 { color: #0f172a; margin-top: 1.5rem; }
+    h1 { margin-top: 0; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.75rem; }
+    h2 { border-bottom: 1px solid #e2e8f0; padding-bottom: 0.35rem; }
+    .meta {
+      font-size: 0.875rem;
+      color: #475569;
+      background: #f1f5f9;
+      padding: 0.75rem 1rem;
+      border-radius: 6px;
+      margin-bottom: 1.5rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.75rem 0 1.25rem;
+      font-size: 0.9rem;
+    }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: 0.45rem 0.65rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f1f5f9; font-weight: 600; }
+    .card {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+      background: #ffffff;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+    .badge-supported { background: #fee2e2; color: #991b1b; }
+    .badge-weakly_supported { background: #fef3c7; color: #92400e; }
+    .badge-inconclusive { background: #e0f2fe; color: #075985; }
+    .badge-rejected, .badge-not_triggered, .badge-not_applicable { background: #f1f5f9; color: #475569; }
+    .caveat {
+      background: #fffbeb;
+      border-left: 4px solid #d97706;
+      padding: 0.5rem 0.75rem;
+      margin: 0.5rem 0;
+      font-size: 0.9rem;
+    }
+    code {
+      background: #f1f5f9;
+      padding: 0.1rem 0.3rem;
+      border-radius: 3px;
+      font-size: 0.85em;
+    }
+    details { margin-top: 0.75rem; }
+    summary { cursor: pointer; font-weight: 600; color: #334155; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ModelRoot Diagnosis Report</h1>
+    <div class="meta">
+      <div><strong>Analysis ID:</strong> <code>{{ result.analysis_id }}</code> | <strong>Status:</strong> {{ result.status }} | <strong>Created:</strong> {{ result.created_at }}</div>
+      <div><strong>Dataset:</strong> <code>{{ result.config.data_path }}</code> (target=<code>{{ result.config.target }}</code>, positive=<code>{{ result.config.positive_class }}</code>)</div>
+      <div><strong>Model:</strong> <code>{{ result.config.model_spec.algorithm }}</code> | <strong>Primary metric:</strong> <code>{{ result.config.primary_metric }}</code> | <strong>Rule set:</strong> <code>{{ result.rule_set_version }}</code> | <strong>Schema:</strong> <code>{{ result.schema_version }}</code></div>
+      <div><strong>Reproducibility hash:</strong> <code>{{ result.reproducibility_hash }}</code></div>
+    </div>
+  </header>
+
+  <section id="assessment">
+    <h2>1. Assessment</h2>
+    <p><strong>Headline:</strong> {{ result.assessment.headline }}</p>
+    <p>
+      <strong>Underperforming:</strong> {{ "Yes" if result.assessment.underperforming else "No" }} |
+      <strong>Headroom:</strong> {{ result.assessment.headroom | fmt4 }} |
+      <strong>Train-holdout gap:</strong> {{ result.assessment.train_holdout_gap | fmt4 }}
+      {% if result.assessment.current_drop is not none %}| <strong>Current drop:</strong> {{ result.assessment.current_drop | fmt4 }}{% endif %}
+    </p>
+    {% if result.assessment.reasons %}
+    <ul>
+      {% for reason in result.assessment.reasons %}
+      <li>{{ reason }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <h3>Baseline, Dummy, and Reference Metrics</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Source</th>
+          <th>Metric</th>
+          <th>Split</th>
+          <th>Value</th>
+          <th>n</th>
+          <th>95% CI</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in result.assessment.baseline_metrics %}
+        <tr>
+          <td>Baseline ({{ result.config.model_spec.algorithm }})</td>
+          <td>{{ m.name }}</td>
+          <td>{{ m.split }}</td>
+          <td>{{ m.value | fmt4 }}</td>
+          <td>{{ m.n }}</td>
+          <td>{% if m.ci_low is not none and m.ci_high is not none %}[{{ m.ci_low | fmt4 }}, {{ m.ci_high | fmt4 }}]{% else %}-{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% for m in result.assessment.dummy_metrics %}
+        <tr>
+          <td>Majority dummy</td>
+          <td>{{ m.name }}</td>
+          <td>{{ m.split }}</td>
+          <td>{{ m.value | fmt4 }}</td>
+          <td>{{ m.n }}</td>
+          <td>{% if m.ci_low is not none and m.ci_high is not none %}[{{ m.ci_low | fmt4 }}, {{ m.ci_high | fmt4 }}]{% else %}-{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% for m in result.assessment.reference.metrics %}
+        <tr>
+          <td>Reference ({{ result.assessment.reference.algorithm }})</td>
+          <td>{{ m.name }}</td>
+          <td>{{ m.split }}</td>
+          <td>{{ m.value | fmt4 }}</td>
+          <td>{{ m.n }}</td>
+          <td>{% if m.ci_low is not none and m.ci_high is not none %}[{{ m.ci_low | fmt4 }}, {{ m.ci_high | fmt4 }}]{% else %}-{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="hypotheses">
+    <h2>2. Hypotheses (Ranked)</h2>
+    {% for h in active_hypotheses %}
+    <article class="card">
+      <h3>
+        {% if h.priority_rank is not none %}#{{ h.priority_rank }} {% endif %}{{ h.label }}
+        <span class="badge badge-{{ h.status }}">{{ h.status }}</span>
+        {% if h.severity %}<span class="badge">severity: {{ h.severity }}</span>{% endif %}
+        <span class="badge">strength: {{ h.evidence_strength | fmt4 }}</span>
+      </h3>
+      {% if h.explanation %}
+      <p><strong>Explanation ({{ h.explanation.source }}):</strong> {{ h.explanation.text }}</p>
+      {% endif %}
+      <p><strong>Rule:</strong> <code>{{ h.decision_rule_id }}</code> ({{ h.rules_profile }}) — {{ h.decision_rule_text }}</p>
+      {% if h.effect %}
+      <p>
+        <strong>Effect ({{ h.effect.metric }}):</strong>
+        baseline={{ h.effect.baseline | fmt4 }},
+        intervention={{ h.effect.intervention | fmt4 }},
+        delta={{ h.effect.delta | fmt_signed }},
+        95% CI [{{ h.effect.ci_low | fmt4 }}, {{ h.effect.ci_high | fmt4 }}],
+        n={{ h.effect.n }}
+      </p>
+      {% endif %}
+      {% if h.trigger_values %}
+      <p><strong>Trigger (<code>{{ h.trigger_rule_id }}</code>, fired={{ h.trigger_fired }}):</strong>
+        {% for k, v in h.trigger_values %}<code>{{ k }}={{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+      {% endif %}
+      {% if h.criteria_met %}
+      <p><strong>Criteria:</strong>
+        {% for k, v in h.criteria_met %}<code>{{ k }}={{ "pass" if v else "fail" }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+      {% endif %}
+      {% for cav in h.caveats %}
+      <div class="caveat">{{ cav }}</div>
+      {% endfor %}
+      {% if h.recommended_actions %}
+      <p><strong>Recommended actions:</strong></p>
+      <ul>
+        {% for act in h.recommended_actions %}
+        <li>{{ act }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </article>
+    {% endfor %}
+
+    {% if inactive_hypotheses %}
+    <details open>
+      <summary>Rejected, Not-Triggered, and Not-Applicable Hypotheses ({{ inactive_hypotheses | length }})</summary>
+      {% for h in inactive_hypotheses %}
+      <article class="card">
+        <h3>
+          {% if h.priority_rank is not none %}#{{ h.priority_rank }} {% endif %}{{ h.label }}
+          <span class="badge badge-{{ h.status }}">{{ h.status }}</span>
+          <span class="badge">strength: {{ h.evidence_strength | fmt4 }}</span>
+        </h3>
+        {% if h.explanation %}
+        <p><strong>Explanation ({{ h.explanation.source }}):</strong> {{ h.explanation.text }}</p>
+        {% endif %}
+        <p><strong>Rule:</strong> <code>{{ h.decision_rule_id }}</code> — {{ h.decision_rule_text }}</p>
+        {% if h.effect %}
+        <p>
+          <strong>Effect ({{ h.effect.metric }}):</strong>
+          baseline={{ h.effect.baseline | fmt4 }},
+          intervention={{ h.effect.intervention | fmt4 }},
+          delta={{ h.effect.delta | fmt_signed }},
+          CI [{{ h.effect.ci_low | fmt4 }}, {{ h.effect.ci_high | fmt4 }}],
+          n={{ h.effect.n }}
+        </p>
+        {% endif %}
+        {% if h.trigger_values %}
+        <p><strong>Trigger (<code>{{ h.trigger_rule_id }}</code>, fired={{ h.trigger_fired }}):</strong>
+          {% for k, v in h.trigger_values %}<code>{{ k }}={{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+        </p>
+        {% endif %}
+        {% for cav in h.caveats %}
+        <div class="caveat">{{ cav }}</div>
+        {% endfor %}
+      </article>
+      {% endfor %}
+    </details>
+    {% endif %}
+  </section>
+
+  <section id="experiments">
+    <h2>3. Experiments</h2>
+    {% if result.experiments %}
+    <table>
+      <thead>
+        <tr>
+          <th>Spec ID</th>
+          <th>Status</th>
+          <th>Baseline</th>
+          <th>Intervention</th>
+          <th>Delta</th>
+          <th>95% CI</th>
+          <th>n_eval</th>
+          <th>Consistency</th>
+          <th>Notes / Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for exp in result.experiments %}
+        <tr>
+          <td><code>{{ exp.spec_id }}</code></td>
+          <td>{{ exp.status }}</td>
+          <td>{{ exp.baseline_metric | fmt4 }}</td>
+          <td>{{ exp.intervention_metric | fmt4 }}</td>
+          <td>{{ exp.delta | fmt_signed }}</td>
+          <td>[{{ exp.ci_low | fmt4 }}, {{ exp.ci_high | fmt4 }}]</td>
+          <td>{{ exp.n_eval }}</td>
+          <td>{% if exp.consistency is not none %}{{ exp.consistency | fmt4 }}{% else %}-{% endif %}</td>
+          <td>{% if exp.error %}{{ exp.error }}{% elif exp.notes %}{{ exp.notes | join("; ") }}{% else %}-{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No paired intervention experiments were executed in this analysis.</p>
+    {% endif %}
+  </section>
+
+  <section id="evidence">
+    <h2>4. Evidence</h2>
+    {% if result.evidence %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Kind</th>
+          <th>Name</th>
+          <th>Value</th>
+          <th>CI</th>
+          <th>n</th>
+          <th>Method</th>
+          <th>Hint</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in result.evidence %}
+        <tr>
+          <td><code>{{ ev.id }}</code></td>
+          <td>{{ ev.kind }}</td>
+          <td>{{ ev.name }}</td>
+          <td>{{ ev.value | fmt4 }}</td>
+          <td>{% if ev.ci_low is not none and ev.ci_high is not none %}[{{ ev.ci_low | fmt4 }}, {{ ev.ci_high | fmt4 }}]{% else %}-{% endif %}</td>
+          <td>{% if ev.n is not none %}{{ ev.n }}{% else %}-{% endif %}</td>
+          <td>{{ ev.method }}</td>
+          <td>{{ ev.hint }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% if diagnostic_evidence_rows %}
+    <h3>Hypothesis Trigger &amp; Diagnostic Measurements</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Hypothesis</th>
+          <th>Trigger Rule</th>
+          <th>Metric / Key</th>
+          <th>Measured Value</th>
+          <th>Evidence IDs</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in diagnostic_evidence_rows %}
+        <tr>
+          <td>{{ row.hypothesis }}</td>
+          <td><code>{{ row.rule_id }}</code></td>
+          <td><code>{{ row.key }}</code></td>
+          <td>{{ row.value }}</td>
+          <td>{% if row.ev_ids %}<code>{{ row.ev_ids }}</code>{% else %}-{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+
+  <section id="verdict">
+    <h2>5. Verdict</h2>
+    <p><strong>Assessment headline:</strong> {{ result.assessment.headline }}</p>
+    {% if supported_summary %}
+    <ul>
+      {% for item in supported_summary %}
+      <li><strong>{{ item.label }}</strong> ({{ item.status }}{% if item.severity %}, severity={{ item.severity }}{% endif %}): {{ item.summary }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p>No failure hypothesis reached supported or weakly_supported status.</p>
+    {% endif %}
+    {% if result.warnings %}
+    <h3>Warnings &amp; Confounders</h3>
+    <ul>
+      {% for w in result.warnings %}
+      <li>{{ w }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if target_proxy_caveat %}
+    <div class="caveat">{{ target_proxy_caveat }}</div>
+    {% endif %}
+  </section>
+</main>
+</body>
+</html>

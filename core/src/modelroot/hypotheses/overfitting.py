@@ -298,21 +298,20 @@ class OverfittingHypothesis(Hypothesis):
             "The gap may also arise from label noise or train/holdout mismatch.",
             "The regularization grid is limited; a better configuration may exist.",
         ]
-        ev_items: list[Evidence] = []
         diag_ev_ids: list[str] = []
 
         def _add_ev(name: str, val: float, method: str) -> str:
             eid = make_evidence_id(name, val, method, None)
-            ev_items.append(
-                Evidence(
-                    id=eid,
-                    kind=EvidenceKind.diagnostic,
-                    name=name,
-                    value=_safe_float(val),
-                    method=method,
-                    hint=f"{name}={_safe_float(val):.4f}",
-                )
+            ev = Evidence(
+                id=eid,
+                kind=EvidenceKind.diagnostic,
+                name=name,
+                value=_safe_float(val),
+                method=method,
+                hint=f"{name}={_safe_float(val):.4f}",
             )
+            if hasattr(ctx, "add_evidence"):
+                ctx.add_evidence(ev)
             return eid
 
         diag_ev_ids.append(_add_ev("train_score", ts, "metric_computation"))

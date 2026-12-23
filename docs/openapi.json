@@ -1,0 +1,2149 @@
+{
+  "components": {
+    "schemas": {
+      "AblationConfig": {
+        "additionalProperties": false,
+        "description": "Flags controlling ablation modes used by the benchmark.\n\nAttributes:\n    subgroup_protocol: Whether to apply the full two-stage FDR subgroup\n        protocol (``full``) or the naive single-pass ranking ablation\n        (``naive``).",
+        "properties": {
+          "subgroup_protocol": {
+            "$ref": "#/components/schemas/RulesProfile",
+            "default": "full"
+          }
+        },
+        "title": "AblationConfig",
+        "type": "object"
+      },
+      "Algorithm": {
+        "description": "Supported training algorithms.\n\nValues are the stable string identifiers used in ``ModelSpec.algorithm``\nand in every artifact that references a trained model.",
+        "enum": [
+          "logistic_regression",
+          "decision_tree",
+          "random_forest",
+          "hist_gradient_boosting"
+        ],
+        "title": "Algorithm",
+        "type": "string"
+      },
+      "AnalysisStatusResponse": {
+        "additionalProperties": false,
+        "description": "Job status, progress, errors, and optional compact summary.",
+        "properties": {
+          "algorithm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Algorithm"
+          },
+          "analysis_id": {
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "mem_limit_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Limit Note"
+          },
+          "primary_metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Metric"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "reproducibility_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reproducibility Hash"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "underperforming": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Underperforming"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "status",
+          "progress",
+          "created_at"
+        ],
+        "title": "AnalysisStatusResponse",
+        "type": "object"
+      },
+      "AnalysisSummary": {
+        "additionalProperties": false,
+        "description": "Compact summary extracted from a completed/partial ``AnalysisResult``.",
+        "properties": {
+          "assessment": {
+            "$ref": "#/components/schemas/AssessmentResult"
+          },
+          "dataset_fingerprint": {
+            "title": "Dataset Fingerprint",
+            "type": "string"
+          },
+          "n_evidence": {
+            "title": "N Evidence",
+            "type": "integer"
+          },
+          "n_experiments": {
+            "title": "N Experiments",
+            "type": "integer"
+          },
+          "n_hypotheses": {
+            "title": "N Hypotheses",
+            "type": "integer"
+          },
+          "reproducibility_hash": {
+            "title": "Reproducibility Hash",
+            "type": "string"
+          },
+          "rule_set_version": {
+            "title": "Rule Set Version",
+            "type": "string"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "split_fingerprint": {
+            "title": "Split Fingerprint",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "rule_set_version",
+          "reproducibility_hash",
+          "dataset_fingerprint",
+          "split_fingerprint",
+          "assessment",
+          "n_hypotheses",
+          "n_experiments",
+          "n_evidence"
+        ],
+        "title": "AnalysisSummary",
+        "type": "object"
+      },
+      "AssessmentResult": {
+        "additionalProperties": false,
+        "description": "Verdict on whether the user's model is underperforming.\n\nAttributes:\n    baseline_metrics: Metrics for the user's model on train / holdout.\n    dummy_metrics: Metrics for the majority-class dummy baseline.\n    reference: Best reference-panel model result.\n    headroom: Gap between reference and baseline on the primary metric.\n    train_holdout_gap: ``train_score - holdout_score`` on the primary metric.\n    current_drop: ``holdout_score - current_score`` if a labeled current\n        dataset was supplied, otherwise ``None``.\n    underperforming: Whether the engine concluded the model underperforms.\n    reasons: List of human-readable reasons for the verdict.\n    headline: One-line summary string shown to the user.",
+        "properties": {
+          "baseline_metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricResult"
+            },
+            "title": "Baseline Metrics",
+            "type": "array"
+          },
+          "current_drop": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Drop"
+          },
+          "dummy_metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricResult"
+            },
+            "title": "Dummy Metrics",
+            "type": "array"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "headroom": {
+            "title": "Headroom",
+            "type": "number"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/ReferenceResult"
+          },
+          "train_holdout_gap": {
+            "title": "Train Holdout Gap",
+            "type": "number"
+          },
+          "underperforming": {
+            "title": "Underperforming",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reference",
+          "headroom",
+          "train_holdout_gap",
+          "underperforming",
+          "headline"
+        ],
+        "title": "AssessmentResult",
+        "type": "object"
+      },
+      "BenchmarkResultsResponse": {
+        "additionalProperties": false,
+        "description": "Benchmark results response with explicit empty state when unavailable.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "results": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Results"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "BenchmarkResultsResponse",
+        "type": "object"
+      },
+      "Body_upload_dataset_api_v1_datasets_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_dataset_api_v1_datasets_post",
+        "type": "object"
+      },
+      "ColumnProfile": {
+        "additionalProperties": false,
+        "description": "Profile of a single dataset column.\n\nAttributes:\n    name: Column name.\n    inferred_type: Inferred column type \u2014 ``\"numeric\"`` or ``\"categorical\"``.\n    missing_frac: Fraction of rows with a missing value in [0, 1].\n    n_unique: Number of distinct non-null values.\n    unique_ratio: ``n_unique / n_rows``.\n    dropped: Whether the column was dropped before modelling.\n    reason: Human-readable reason why the column was dropped (if applicable).",
+        "properties": {
+          "dropped": {
+            "default": false,
+            "title": "Dropped",
+            "type": "boolean"
+          },
+          "inferred_type": {
+            "title": "Inferred Type",
+            "type": "string"
+          },
+          "missing_frac": {
+            "title": "Missing Frac",
+            "type": "number"
+          },
+          "n_unique": {
+            "title": "N Unique",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "unique_ratio": {
+            "title": "Unique Ratio",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "inferred_type",
+          "missing_frac",
+          "n_unique",
+          "unique_ratio"
+        ],
+        "title": "ColumnProfile",
+        "type": "object"
+      },
+      "CreateAnalysisRequest": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/v1/analyses``.\n\nAccepts opaque server-issued ``dataset_id`` values only; raw filesystem paths\nare intentionally excluded.",
+        "properties": {
+          "ablation": {
+            "$ref": "#/components/schemas/AblationConfig"
+          },
+          "budget_s": {
+            "default": 300.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Budget S",
+            "type": "number"
+          },
+          "current_dataset_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Dataset Id"
+          },
+          "dataset_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "explain": {
+            "default": true,
+            "title": "Explain",
+            "type": "boolean"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          },
+          "model_spec": {
+            "$ref": "#/components/schemas/ModelSpec"
+          },
+          "positive_class": {
+            "minLength": 1,
+            "title": "Positive Class",
+            "type": "string"
+          },
+          "primary_metric": {
+            "$ref": "#/components/schemas/PrimaryMetric",
+            "default": "macro_f1"
+          },
+          "rules_profile": {
+            "$ref": "#/components/schemas/RulesProfile",
+            "default": "full"
+          },
+          "run_experiments": {
+            "default": true,
+            "title": "Run Experiments",
+            "type": "boolean"
+          },
+          "seed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "target": {
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          },
+          "test_size": {
+            "default": 0.2,
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Test Size",
+            "type": "number"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "target",
+          "positive_class",
+          "model_spec"
+        ],
+        "title": "CreateAnalysisRequest",
+        "type": "object"
+      },
+      "CreateAnalysisResponse": {
+        "additionalProperties": false,
+        "description": "Response body for ``POST /api/v1/analyses`` (HTTP 202).",
+        "properties": {
+          "analysis_id": {
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "status",
+          "created_at"
+        ],
+        "title": "CreateAnalysisResponse",
+        "type": "object"
+      },
+      "DatasetProfile": {
+        "additionalProperties": false,
+        "description": "Summary statistics for the dataset after loading and validation.\n\nAttributes:\n    n_rows: Number of rows in the dataset.\n    n_cols: Number of columns (including the target).\n    class_balance: Mapping from class label to row count.\n    columns: Per-column profiles.\n    warnings: Free-text warnings raised during profiling.",
+        "properties": {
+          "class_balance": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Class Balance",
+            "type": "object"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnProfile"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "n_cols": {
+            "title": "N Cols",
+            "type": "integer"
+          },
+          "n_rows": {
+            "title": "N Rows",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "n_rows",
+          "n_cols",
+          "class_balance"
+        ],
+        "title": "DatasetProfile",
+        "type": "object"
+      },
+      "DatasetResponse": {
+        "additionalProperties": false,
+        "description": "Metadata and optional profile for an uploaded CSV dataset.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "n_cols": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cols"
+          },
+          "n_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Rows"
+          },
+          "original_filename": {
+            "title": "Original Filename",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "original_filename",
+          "sha256",
+          "size_bytes",
+          "created_at"
+        ],
+        "title": "DatasetResponse",
+        "type": "object"
+      },
+      "Decision": {
+        "additionalProperties": false,
+        "description": "Record of which decision rule was applied and which criteria were met.\n\nAttributes:\n    rule_id: Identifier of the versioned decision rule.\n    rule_text: Human-readable description of the rule.\n    rules_profile: Which rules profile was active when the decision was made.\n    criteria_met: Map from criterion identifier to whether it was satisfied.",
+        "properties": {
+          "criteria_met": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Criteria Met",
+            "type": "object"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "rule_text": {
+            "title": "Rule Text",
+            "type": "string"
+          },
+          "rules_profile": {
+            "$ref": "#/components/schemas/RulesProfile"
+          }
+        },
+        "required": [
+          "rule_id",
+          "rule_text",
+          "rules_profile"
+        ],
+        "title": "Decision",
+        "type": "object"
+      },
+      "DeleteResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation body for DELETE operations.",
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "title": "DeleteResponse",
+        "type": "object"
+      },
+      "EffectResult": {
+        "additionalProperties": false,
+        "description": "Summary of the primary measured effect for a hypothesis.\n\nAttributes:\n    metric: Name of the metric.\n    baseline: Baseline model metric value.\n    intervention: Intervention model metric value.\n    delta: ``intervention - baseline``.\n    ci_low: Lower bound of the paired bootstrap CI on delta.\n    ci_high: Upper bound of the paired bootstrap CI on delta.\n    n: Evaluation-set size.\n\nRaises:\n    ValueError: If ``ci_low > ci_high``.",
+        "properties": {
+          "baseline": {
+            "title": "Baseline",
+            "type": "number"
+          },
+          "ci_high": {
+            "title": "Ci High",
+            "type": "number"
+          },
+          "ci_low": {
+            "title": "Ci Low",
+            "type": "number"
+          },
+          "delta": {
+            "title": "Delta",
+            "type": "number"
+          },
+          "intervention": {
+            "title": "Intervention",
+            "type": "number"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric",
+          "baseline",
+          "intervention",
+          "delta",
+          "ci_low",
+          "ci_high",
+          "n"
+        ],
+        "title": "EffectResult",
+        "type": "object"
+      },
+      "ExperimentResult": {
+        "additionalProperties": false,
+        "description": "Result of a completed (or attempted) experiment.\n\nAttributes:\n    spec_id: References ``ExperimentSpec.id``.\n    status: Terminal state of the experiment run.\n    baseline_metric: Baseline model metric value on the evaluation set.\n    intervention_metric: Intervention model metric value.\n    delta: ``intervention_metric - baseline_metric``.\n    ci_low: Lower bound of the paired bootstrap CI on delta.\n    ci_high: Upper bound of the paired bootstrap CI on delta.\n    n_eval: Number of evaluation-set samples.\n    n_valid_boot: Number of valid bootstrap resamples (may be < n_boot\n        if some resamples contained only one class).\n    repeat_deltas: Delta values from repeated-subsample runs.\n    consistency: Fraction of repeats with delta > 0.\n    nb: Nadeau-Bengio corrected test output, if repeats were run.\n    runtime_s: Wall-clock time in seconds.\n    notes: Free-text notes recorded during the run.\n    error: Error message if ``status`` is ``error``.\n\nRaises:\n    ValueError: If ``ci_low > ci_high``.",
+        "properties": {
+          "baseline_metric": {
+            "title": "Baseline Metric",
+            "type": "number"
+          },
+          "ci_high": {
+            "title": "Ci High",
+            "type": "number"
+          },
+          "ci_low": {
+            "title": "Ci Low",
+            "type": "number"
+          },
+          "consistency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consistency"
+          },
+          "delta": {
+            "title": "Delta",
+            "type": "number"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "intervention_metric": {
+            "title": "Intervention Metric",
+            "type": "number"
+          },
+          "n_eval": {
+            "title": "N Eval",
+            "type": "integer"
+          },
+          "n_valid_boot": {
+            "title": "N Valid Boot",
+            "type": "integer"
+          },
+          "nb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NBResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "repeat_deltas": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Repeat Deltas",
+            "type": "array"
+          },
+          "runtime_s": {
+            "title": "Runtime S",
+            "type": "number"
+          },
+          "spec_id": {
+            "title": "Spec Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExperimentStatus"
+          }
+        },
+        "required": [
+          "spec_id",
+          "status",
+          "baseline_metric",
+          "intervention_metric",
+          "delta",
+          "ci_low",
+          "ci_high",
+          "n_eval",
+          "n_valid_boot",
+          "runtime_s"
+        ],
+        "title": "ExperimentResult",
+        "type": "object"
+      },
+      "ExperimentStatus": {
+        "description": "Terminal state of an individual experiment run.",
+        "enum": [
+          "completed",
+          "timeout",
+          "error"
+        ],
+        "title": "ExperimentStatus",
+        "type": "string"
+      },
+      "ExplanationOutput": {
+        "additionalProperties": false,
+        "description": "Natural-language explanation generated for a hypothesis result.\n\nAttributes:\n    source: How the explanation was produced \u2014 ``\"template\"`` for the\n        deterministic template path, ``\"llm\"`` for the validated LLM path.\n    text: The explanation text.\n    provenance: Optional provenance string (e.g. model/prompt version)\n        when ``source`` is ``\"llm\"``.",
+        "properties": {
+          "provenance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text"
+        ],
+        "title": "ExplanationOutput",
+        "type": "object"
+      },
+      "ExplanationRequest": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/v1/analyses/{id}/explanations``.",
+        "properties": {
+          "provider": {
+            "default": "template",
+            "enum": [
+              "template",
+              "llm"
+            ],
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "title": "ExplanationRequest",
+        "type": "object"
+      },
+      "ExplanationsResponse": {
+        "additionalProperties": false,
+        "description": "Response body for ``POST /api/v1/analyses/{id}/explanations``.",
+        "properties": {
+          "analysis_id": {
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "generated_count": {
+            "title": "Generated Count",
+            "type": "integer"
+          },
+          "hypotheses": {
+            "items": {
+              "$ref": "#/components/schemas/HypothesisResult"
+            },
+            "title": "Hypotheses",
+            "type": "array"
+          },
+          "provider": {
+            "const": "template",
+            "title": "Provider",
+            "type": "string"
+          },
+          "reused_count": {
+            "title": "Reused Count",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "provider",
+          "generated_count",
+          "reused_count",
+          "hypotheses"
+        ],
+        "title": "ExplanationsResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "additionalProperties": false,
+        "description": "Response body for ``GET /health``.",
+        "properties": {
+          "database": {
+            "const": "ok",
+            "title": "Database",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "database",
+          "version"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "HypothesisResult": {
+        "additionalProperties": false,
+        "description": "Complete verdict for one hypothesis (or sub-hypothesis).\n\nAttributes:\n    id: Non-empty unique identifier for this result.\n    type: Which of the five hypothesis types this result belongs to.\n    subtype: Sub-claim within the hypothesis type, or ``None``.\n        Allowed values depend on ``type`` \u2014 see the master plan \u00a73.2.\n    status: Verdict assigned by the rule engine.\n    evidence_strength: Weighted fraction of satisfied decision criteria\n        in [0, 1].  For ranking only; not a calibrated probability.\n    severity: Estimated impact magnitude (only set when ``status`` is\n        ``supported`` or ``weakly_supported``).\n    priority_rank: Position in the overall ranking of hypotheses.\n    trigger: Outcome of the trigger check.\n    diagnostic_evidence_ids: IDs of ``Evidence`` items from diagnostics.\n    experiment_ids: IDs of ``ExperimentSpec`` items that were run.\n    effect: Summary of the primary measured effect, if available.\n    decision: The rule and criteria that produced ``status``.\n    confounders_checked: List of confounder names that were assessed.\n    caveats: Free-text caveats about this verdict.\n    recommended_actions: Suggested next steps for the user.\n    explanation: Natural-language explanation, if ``explain=True``.\n\nRaises:\n    ValueError: If ``id`` is empty, ``evidence_strength`` is outside\n        [0, 1], or ``subtype`` is invalid for ``type``.",
+        "properties": {
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
+          "confounders_checked": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Confounders Checked",
+            "type": "array"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "diagnostic_evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Diagnostic Evidence Ids",
+            "type": "array"
+          },
+          "effect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EffectResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_strength": {
+            "title": "Evidence Strength",
+            "type": "number"
+          },
+          "experiment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Experiment Ids",
+            "type": "array"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExplanationOutput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "priority_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority Rank"
+          },
+          "recommended_actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommended Actions",
+            "type": "array"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Severity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtype"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/TriggerResult"
+          },
+          "type": {
+            "$ref": "#/components/schemas/HypothesisType"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "status",
+          "evidence_strength",
+          "trigger",
+          "decision"
+        ],
+        "title": "HypothesisResult",
+        "type": "object"
+      },
+      "HypothesisType": {
+        "description": "The five supported failure hypotheses.",
+        "enum": [
+          "overfitting",
+          "imbalance",
+          "leakage",
+          "subgroup",
+          "shift"
+        ],
+        "title": "HypothesisType",
+        "type": "string"
+      },
+      "Metadata": {
+        "additionalProperties": false,
+        "description": "Optional contextual hints about the dataset and task.\n\nAttributes:\n    expected_score: The user's prior expectation of model performance on\n        the primary metric.  Used by the assessor to identify\n        underperformance.\n    unavailable_at_inference: Column names that exist in training data\n        but are *not* available at inference time (potential leakage).\n    id_columns: Columns that are row identifiers (excluded from features).\n    sensitive_columns: Columns corresponding to protected attributes\n        (used by the subgroup hypothesis).\n    categorical_columns: Feature columns explicitly declared as categorical\n        even when encoded as numeric-looking values or strings.",
+        "properties": {
+          "categorical_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categorical Columns",
+            "type": "array"
+          },
+          "expected_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Score"
+          },
+          "id_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Id Columns",
+            "type": "array"
+          },
+          "sensitive_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sensitive Columns",
+            "type": "array"
+          },
+          "unavailable_at_inference": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable At Inference",
+            "type": "array"
+          }
+        },
+        "title": "Metadata",
+        "type": "object"
+      },
+      "MethodologyResponse": {
+        "additionalProperties": false,
+        "description": "Rules registry snapshot exposed by ``GET /api/v1/methodology``.",
+        "properties": {
+          "rule_set_version": {
+            "title": "Rule Set Version",
+            "type": "string"
+          },
+          "rules": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rules",
+            "type": "object"
+          }
+        },
+        "required": [
+          "rule_set_version",
+          "rules"
+        ],
+        "title": "MethodologyResponse",
+        "type": "object"
+      },
+      "MetricResult": {
+        "additionalProperties": false,
+        "description": "A scalar metric measurement on a single data split.\n\nAttributes:\n    name: Metric identifier (e.g. ``\"macro_f1\"``).\n    value: Measured value, typically in [0, 1] for classification metrics.\n    split: Data split the metric was computed on.\n    n: Number of samples used for this measurement.\n    ci_low: Lower bound of the bootstrap confidence interval.\n    ci_high: Upper bound of the bootstrap confidence interval.\n\nRaises:\n    ValueError: If ``ci_low > ci_high`` when both bounds are supplied.",
+        "properties": {
+          "ci_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci High"
+          },
+          "ci_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Low"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "split": {
+            "enum": [
+              "train",
+              "holdout",
+              "current",
+              "oof"
+            ],
+            "title": "Split",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "split",
+          "n"
+        ],
+        "title": "MetricResult",
+        "type": "object"
+      },
+      "ModelSpec": {
+        "additionalProperties": false,
+        "description": "Specification of the algorithm and hyper-parameters ModelRoot will train.\n\nAttributes:\n    algorithm: Which algorithm to use.\n    params: Algorithm hyper-parameters.  Values must be JSON scalars\n        (int, float, str, bool, or null).  Complex types are rejected.",
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/Algorithm"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "algorithm"
+        ],
+        "title": "ModelSpec",
+        "type": "object"
+      },
+      "ModelSpecCatalogItem": {
+        "additionalProperties": false,
+        "description": "Single model specification entry exposed by ``GET /api/v1/model-specs``.",
+        "properties": {
+          "algorithm": {
+            "title": "Algorithm",
+            "type": "string"
+          },
+          "defaults": {
+            "additionalProperties": true,
+            "title": "Defaults",
+            "type": "object"
+          },
+          "param_schema": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Param Schema",
+            "type": "object"
+          }
+        },
+        "required": [
+          "algorithm",
+          "defaults",
+          "param_schema"
+        ],
+        "title": "ModelSpecCatalogItem",
+        "type": "object"
+      },
+      "NBResult": {
+        "additionalProperties": false,
+        "description": "Output of the Nadeau-Bengio corrected resampled t-test.\n\nAttributes:\n    mean: Mean delta across repeated subsamples.\n    se: Corrected standard error.\n    t: t-statistic.\n    df: Degrees of freedom (J - 1 where J = number of repeats).\n    p: Two-sided p-value.\n    ci_low: Lower bound of the corrected confidence interval.\n    ci_high: Upper bound of the corrected confidence interval.\n\nRaises:\n    ValueError: If ``ci_low > ci_high``.",
+        "properties": {
+          "ci_high": {
+            "title": "Ci High",
+            "type": "number"
+          },
+          "ci_low": {
+            "title": "Ci Low",
+            "type": "number"
+          },
+          "df": {
+            "title": "Df",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "p": {
+            "title": "P",
+            "type": "number"
+          },
+          "se": {
+            "title": "Se",
+            "type": "number"
+          },
+          "t": {
+            "title": "T",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mean",
+          "se",
+          "t",
+          "df",
+          "p",
+          "ci_low",
+          "ci_high"
+        ],
+        "title": "NBResult",
+        "type": "object"
+      },
+      "PrimaryMetric": {
+        "description": "Optimisation / evaluation metric used as the primary performance signal.",
+        "enum": [
+          "accuracy",
+          "balanced_accuracy",
+          "macro_f1",
+          "f1",
+          "roc_auc"
+        ],
+        "title": "PrimaryMetric",
+        "type": "string"
+      },
+      "ReferenceResult": {
+        "additionalProperties": false,
+        "description": "Performance of the reference panel model on the holdout set.\n\nAttributes:\n    algorithm: Which algorithm was used for the reference model.\n    metrics: Metrics achieved by the reference model.",
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/Algorithm"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricResult"
+            },
+            "title": "Metrics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "algorithm"
+        ],
+        "title": "ReferenceResult",
+        "type": "object"
+      },
+      "RulesProfile": {
+        "description": "Decision-rule strictness profile.\n\n``full`` applies the complete multi-criteria protocol.\n``naive`` is an ablation that uses only point-estimate \u0394 \u2265 \u03b4_min.",
+        "enum": [
+          "full",
+          "naive"
+        ],
+        "title": "RulesProfile",
+        "type": "string"
+      },
+      "Severity": {
+        "description": "Estimated impact magnitude of a supported or weakly-supported hypothesis.",
+        "enum": [
+          "high",
+          "medium",
+          "low"
+        ],
+        "title": "Severity",
+        "type": "string"
+      },
+      "Status": {
+        "description": "Verdict assigned to a hypothesis after evaluating its evidence.",
+        "enum": [
+          "supported",
+          "weakly_supported",
+          "inconclusive",
+          "rejected",
+          "not_triggered",
+          "not_applicable"
+        ],
+        "title": "Status",
+        "type": "string"
+      },
+      "TriggerResult": {
+        "additionalProperties": false,
+        "description": "Outcome of the cheap diagnostic trigger check for a hypothesis.\n\nAttributes:\n    fired: Whether the trigger fired (i.e. experiments should be run).\n    rule_id: Identifier of the trigger rule that was evaluated.\n    values: Measured diagnostic quantities used by the trigger decision.",
+        "properties": {
+          "fired": {
+            "title": "Fired",
+            "type": "boolean"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "fired",
+          "rule_id"
+        ],
+        "title": "TriggerResult",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Thin HTTP wrapper over ModelRoot diagnostics, SQLite persistence, and hardened CSV ingestion (M28).",
+    "title": "ModelRoot API",
+    "version": "0.0.1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/analyses": {
+      "post": {
+        "description": "Validate dataset references, enforce concurrency cap, and enqueue a job.",
+        "operationId": "create_analysis_api_v1_analyses_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAnalysisRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Analysis",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/api/v1/analyses/{analysis_id}": {
+      "delete": {
+        "description": "Delete an analysis unless it is currently queued or running.",
+        "operationId": "delete_analysis_api_v1_analyses__analysis_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Analysis",
+        "tags": [
+          "analyses"
+        ]
+      },
+      "get": {
+        "description": "Return job lifecycle metadata and compact summary (when finished).",
+        "operationId": "get_analysis_api_v1_analyses__analysis_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Analysis",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/api/v1/analyses/{analysis_id}/experiments/{experiment_id}": {
+      "get": {
+        "description": "Return one ``ExperimentResult`` by ``spec_id`` from authoritative ``result_json``.",
+        "operationId": "get_experiment_api_v1_analyses__analysis_id__experiments__experiment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "experiment_id",
+            "required": true,
+            "schema": {
+              "title": "Experiment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Experiment",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/api/v1/analyses/{analysis_id}/explanations": {
+      "post": {
+        "description": "Reuse existing template explanations or generate missing ones without altering verdicts.",
+        "operationId": "generate_explanations_api_v1_analyses__analysis_id__explanations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplanationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Explanations",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/api/v1/analyses/{analysis_id}/hypotheses": {
+      "get": {
+        "description": "Return ranked ``HypothesisResult`` items from authoritative ``result_json``.",
+        "operationId": "list_hypotheses_api_v1_analyses__analysis_id__hypotheses_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HypothesisResult"
+                  },
+                  "title": "Response List Hypotheses Api V1 Analyses  Analysis Id  Hypotheses Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Hypotheses",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/api/v1/analyses/{analysis_id}/hypotheses/{hypothesis_id}": {
+      "get": {
+        "description": "Return one ``HypothesisResult`` by ID from authoritative ``result_json``.",
+        "operationId": "get_hypothesis_api_v1_analyses__analysis_id__hypotheses__hypothesis_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "hypothesis_id",
+            "required": true,
+            "schema": {
+              "title": "Hypothesis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HypothesisResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Hypothesis",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/api/v1/analyses/{analysis_id}/report": {
+      "get": {
+        "description": "Render (or fetch cached) raw HTML, Markdown, or JSON report for a finished analysis.",
+        "operationId": "get_analysis_report_api_v1_analyses__analysis_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Report format: html, md, or json.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "html",
+              "description": "Report format: html, md, or json.",
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Analysis Report",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/api/v1/benchmark/results": {
+      "get": {
+        "description": "Serve frozen benchmark results JSON if configured/present, else empty state.",
+        "operationId": "get_benchmark_results_api_v1_benchmark_results_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkResultsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Benchmark Results",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/api/v1/datasets": {
+      "post": {
+        "description": "Validate, stream-store, and profile an uploaded CSV dataset.",
+        "operationId": "upload_dataset_api_v1_datasets_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_dataset_api_v1_datasets_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Dataset",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}": {
+      "delete": {
+        "description": "Delete a dataset unless it is referenced by a queued or running analysis.",
+        "operationId": "delete_dataset_api_v1_datasets__dataset_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Dataset",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "get": {
+        "description": "Fetch metadata and profile for an uploaded dataset.",
+        "operationId": "get_dataset_api_v1_datasets__dataset_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dataset",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/methodology": {
+      "get": {
+        "description": "Return the versioned ModelRoot decision-rule registry as JSON.",
+        "operationId": "get_methodology_api_v1_methodology_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodologyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Methodology",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/api/v1/model-specs": {
+      "get": {
+        "description": "Return supported model algorithms, defaults, and parameter schemas.",
+        "operationId": "get_model_specs_api_v1_model_specs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModelSpecCatalogItem"
+                  },
+                  "title": "Response Get Model Specs Api V1 Model Specs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Model Specs",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Return service liveness and SQLite connectivity status.",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check",
+        "tags": [
+          "health"
+        ]
+      }
+    }
+  }
+}

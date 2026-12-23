@@ -20,9 +20,13 @@ from modelroot.evidence.rules import (
     RULE_IM_D2,
     decide_intervention_effect,
     evidence_strength,
-    make_evidence_id,
 )
-from modelroot.hypotheses.base import Applicability, Hypothesis, HypothesisContext
+from modelroot.hypotheses.base import (
+    Applicability,
+    Hypothesis,
+    HypothesisContext,
+    record_ctx_evidence,
+)
 from modelroot.schemas.common import HypothesisType, RulesProfile, Status
 from modelroot.schemas.experiment import ExperimentResult, ExperimentSpec
 from modelroot.schemas.hypothesis import Decision, EffectResult, HypothesisResult, TriggerResult
@@ -144,12 +148,20 @@ class ImbalanceHypothesis(Hypothesis):
         ho_pred = np.asarray(ctx.baseline_run.holdout_pred.y_pred, dtype=int)
         acc = float(np.mean(ho_true == ho_pred))
 
+        y_tr_len = (
+            len(ctx.split.y_train) if getattr(ctx.split, "y_train", None) is not None else None
+        )
+        n_ho = len(ho_true)
         diag_ev_ids: list[str] = [
-            make_evidence_id("minority_share", min_share, "baseline_assessment", None),
-            make_evidence_id("majority_share", maj_share, "baseline_assessment", None),
-            make_evidence_id("acc_bacc_gap", acc_bacc_gap, "baseline_assessment", None),
-            make_evidence_id("minority_recall", min_recall, "baseline_assessment", None),
-            make_evidence_id("roc_auc", roc_auc, "baseline_assessment", None),
+            record_ctx_evidence(
+                ctx, "minority_share", min_share, "baseline_assessment", n=y_tr_len
+            ),
+            record_ctx_evidence(
+                ctx, "majority_share", maj_share, "baseline_assessment", n=y_tr_len
+            ),
+            record_ctx_evidence(ctx, "acc_bacc_gap", acc_bacc_gap, "baseline_assessment", n=n_ho),
+            record_ctx_evidence(ctx, "minority_recall", min_recall, "baseline_assessment", n=n_ho),
+            record_ctx_evidence(ctx, "roc_auc", roc_auc, "baseline_assessment", n=n_ho),
         ]
 
         maj_margin = thresholds.majority_margin if thresholds else 0.02

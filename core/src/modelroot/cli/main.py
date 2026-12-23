@@ -93,6 +93,23 @@ def _build_parser() -> argparse.ArgumentParser:
     drift_p.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
     drift_p.add_argument("--out", default=None, help="Path to write JSON drift report.")
 
+    # ------------------------------------------------------------------
+    # report (M26)
+    # ------------------------------------------------------------------
+    report_p = sub.add_parser(
+        "report",
+        help="Render an HTML, Markdown, or JSON report from an AnalysisResult JSON file.",
+    )
+    report_p.add_argument("result", metavar="RESULT", help="Path to AnalysisResult JSON file.")
+    report_p.add_argument(
+        "--format",
+        dest="fmt",
+        default="html",
+        choices=["html", "md", "json"],
+        help="Output format (default: html).",
+    )
+    report_p.add_argument("--out", default=None, help="Path to write rendered report.")
+
     return parser
 
 
@@ -117,6 +134,8 @@ def main(argv: list[str] | None = None) -> None:
         from modelroot.cli.drift import run_drift_cli
 
         run_drift_cli(args)
+    elif args.command == "report":
+        _run_report(args)
 
 
 def _run_assess(args: argparse.Namespace) -> None:
@@ -320,5 +339,43 @@ def _run_diagnose(args: argparse.Namespace) -> None:
         except Exception as exc:
             print(f"Error writing output: {exc}", file=sys.stderr)
             sys.exit(1)
+
+    sys.exit(0)
+
+
+def _run_report(args: argparse.Namespace) -> None:
+    """Execute the ``report`` sub-command (M26)."""
+    from modelroot.report import render_report
+    from modelroot.schemas.result import AnalysisResult
+
+    result_path = Path(args.result)
+    if not result_path.is_file():
+        print(f"Error: result file not found: {result_path}", file=sys.stderr)
+        sys.exit(2)
+
+    try:
+        raw_text = result_path.read_text(encoding="utf-8")
+        analysis_result = AnalysisResult.model_validate_json(raw_text)
+    except Exception as exc:
+        print(f"Error: invalid AnalysisResult JSON in {result_path}: {exc}", file=sys.stderr)
+        sys.exit(2)
+
+    try:
+        rendered = render_report(analysis_result, fmt=args.fmt)
+    except Exception as exc:
+        print(f"Internal error rendering report: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.out:
+        out_path = Path(args.out)
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+            print(f"Report written to {out_path}")
+        except Exception as exc:
+            print(f"Error writing report: {exc}", file=sys.stderr)
+            sys.exit(1)
+    else:
+        print(rendered)
 
     sys.exit(0)

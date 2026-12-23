@@ -1,0 +1,14 @@
+{% set verbatim_caveat = "ModelRoot cannot distinguish proxy leakage from a legitimately strong feature without knowing whether the feature is available at prediction time; this finding requires domain review." %}
+{% if status == "supported" %}
+Available evidence supports target-proxy leakage under rule {{ decision.rule_id }}: {% if tv.get("suspects") %}suspect feature(s): {{ tv.get("suspects") }}{% if tv.get("top_sf_auc") is not none %} (top single-feature AUC {{ tv.get("top_sf_auc") | fmt4 }}){% endif %}. {% endif %}{% if effect is not none %}Removing suspect features changed holdout {{ effect.metric }} from {{ effect.baseline | fmt4 }} to {{ effect.intervention | fmt4 }} (dependence delta {{ effect.delta | fmt_signed }}, CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}). {% endif %}{{ verbatim_caveat }}
+{% elif status == "weakly_supported" %}
+Available evidence weakly supports target-proxy leakage under rule {{ decision.rule_id }}: {% if tv.get("suspects") %}suspect feature(s) {{ tv.get("suspects") }} {% endif %}{% if tv.get("top_sf_auc") is not none %}(top single-feature AUC {{ tv.get("top_sf_auc") | fmt4 }}) {% endif %}{% if effect is not none %}showed holdout {{ effect.metric }} dependence delta {{ effect.delta | fmt_signed }} (baseline {{ effect.baseline | fmt4 }}, ablated {{ effect.intervention | fmt4 }}, CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}). {% endif %}{{ verbatim_caveat }}
+{% elif status == "inconclusive" %}
+Available evidence is inconclusive for target-proxy leakage under rule {{ decision.rule_id }}: {% if tv.get("top_sf_auc") is not none %}top single-feature AUC was {{ tv.get("top_sf_auc") | fmt4 }}{% if tv.get("n_suspects") is not none %} across {{ tv.get("n_suspects") | fmt_int }} suspect feature(s){% endif %}. {% endif %}{% if effect is not none %}Holdout {{ effect.metric }} dependence delta was {{ effect.delta | fmt_signed }} (CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}). {% endif %}{{ verbatim_caveat }}
+{% elif status == "rejected" %}
+Available evidence does not support target-proxy leakage under rule {{ decision.rule_id }} (rejected): {% if tv.get("top_sf_auc") is not none %}top single-feature AUC was {{ tv.get("top_sf_auc") | fmt4 }}{% if tv.get("suspects") %} for {{ tv.get("suspects") }}{% endif %}. {% endif %}{% if effect is not none %}Ablation resulted in {{ effect.metric }} delta {{ effect.delta | fmt_signed }} (CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}). {% endif %}{{ verbatim_caveat }}
+{% elif status == "not_triggered" %}
+Trigger {{ trigger.rule_id }} did not fire for target-proxy leakage{% if tv.get("top_sf_auc") is not none %}: maximum single-feature AUC was {{ tv.get("top_sf_auc") | fmt4 }}{% endif %}.
+{% else %}
+Target-proxy leakage evaluation was marked not applicable under rule {{ decision.rule_id }}.
+{% endif %}

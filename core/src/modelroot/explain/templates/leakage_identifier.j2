@@ -1,0 +1,13 @@
+{% if status == "supported" %}
+Available evidence supports identifier/row-order leakage under rule {{ decision.rule_id }}: {% if tv.get("n_flagged") is not none %}{{ tv.get("n_flagged") | fmt_int }} suspect column(s) fired{% if tv.get("flagged_features") %} ({{ tv.get("flagged_features") }}){% endif %}. {% endif %}{% if effect is not none %}Dropping flagged identifier features changed holdout {{ effect.metric }} from {{ effect.baseline | fmt4 }} to {{ effect.intervention | fmt4 }} (dependence delta {{ effect.delta | fmt_signed }}, CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}).{% endif %}
+{% elif status == "weakly_supported" %}
+Available evidence weakly supports identifier/row-order leakage under rule {{ decision.rule_id }}: {% if tv.get("flagged_features") %}flagged feature(s): {{ tv.get("flagged_features") }}. {% endif %}{% if effect is not none %}Ablation shifted holdout {{ effect.metric }} from {{ effect.baseline | fmt4 }} to {{ effect.intervention | fmt4 }} (delta {{ effect.delta | fmt_signed }}, CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}).{% endif %}
+{% elif status == "inconclusive" %}
+Available evidence is inconclusive for identifier/row-order leakage under rule {{ decision.rule_id }}: {% if tv.get("n_flagged") is not none %}{{ tv.get("n_flagged") | fmt_int }} column(s) triggered{% if tv.get("flagged_features") %} ({{ tv.get("flagged_features") }}){% endif %}{% else %}identifier checks triggered{% endif %}{% if effect is not none %}, with holdout {{ effect.metric }} delta {{ effect.delta | fmt_signed }} (CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}), leaving reliance uncertain.{% else %}, without conclusive importance or ablation evidence.{% endif %}
+{% elif status == "rejected" %}
+Available evidence does not support identifier/row-order leakage under rule {{ decision.rule_id }} (rejected): {% if tv.get("flagged_features") %}flagged column(s) ({{ tv.get("flagged_features") }}) {% endif %}{% if effect is not none %}yielded negligible holdout {{ effect.metric }} dependence delta {{ effect.delta | fmt_signed }} (baseline {{ effect.baseline | fmt4 }}, ablated {{ effect.intervention | fmt4 }}, CI [{{ effect.ci_low | fmt4 }}, {{ effect.ci_high | fmt4 }}], n={{ effect.n }}).{% else %}had negligible importance share in the fitted baseline model.{% endif %}
+{% elif status == "not_triggered" %}
+Trigger {{ trigger.rule_id }} did not fire for identifier/row-order leakage{% if tv.get("n_flagged") is not none %}: {{ tv.get("n_flagged") | fmt_int }} column(s) met structural identifier criteria{% endif %}.
+{% else %}
+Identifier/row-order leakage evaluation was marked not applicable under rule {{ decision.rule_id }}.
+{% endif %}

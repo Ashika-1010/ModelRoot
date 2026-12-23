@@ -28,6 +28,7 @@ from modelroot.hypotheses.base import Applicability, Hypothesis, HypothesisConte
 from modelroot.hypotheses.registry import default_hypotheses
 from modelroot.models.registry import get_model
 from modelroot.schemas.config import AnalysisConfig
+from modelroot.schemas.evidence import Evidence
 from modelroot.schemas.experiment import ExperimentResult, ExperimentSpec
 from modelroot.schemas.hypothesis import HypothesisResult
 from modelroot.schemas.result import AnalysisResult, AssessmentResult
@@ -223,6 +224,7 @@ def diagnose(
     all_hyp_results: list[HypothesisResult] = []
     all_experiments: list[ExperimentResult] = []
     all_specs: list[ExperimentSpec] = []
+    all_evidence: list[Evidence] = []
     warnings: list[str] = []
 
     n_hypotheses = len(hypotheses)
@@ -309,6 +311,23 @@ def diagnose(
 
     all_hyp_results = finalize(all_hyp_results, thresholds)
 
+    # Deduplicate evidence collected from hypothesis evaluations preserving first-seen order
+    seen_ev_ids: set[str] = set()
+    for ev_item in ctx.evidence:
+        if ev_item.id not in seen_ev_ids:
+            seen_ev_ids.add(ev_item.id)
+            all_evidence.append(ev_item)
+
+    # M26: deterministic template explanations (preserves verdicts, ranking, hash)
+    if config.explain:
+        from modelroot.explain.template_explainer import TemplateExplainer
+
+        all_hyp_results = TemplateExplainer().explain_all(
+            all_hyp_results,
+            evidence=all_evidence,
+            warnings=warnings,
+        )
+
     import modelroot
 
     versions = {
@@ -340,7 +359,7 @@ def diagnose(
         assessment=assessment_result,
         hypotheses=all_hyp_results,
         experiments=all_experiments,
-        evidence=[],
+        evidence=all_evidence,
         warnings=warnings,
         timings=timings,
         reproducibility_hash=reproducibility_hash,
